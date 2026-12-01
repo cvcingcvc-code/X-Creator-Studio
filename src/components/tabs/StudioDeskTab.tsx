@@ -355,7 +355,7 @@ export function StudioDeskTab({
 
             {/* Imported hotspot list */}
             {hotspots.length > 0 && (
-              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1 pt-1 border-t border-slate-800/70">
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1 pt-1 border-t border-slate-800/70">
                 <div className="text-[11px] text-slate-400">
                   点击选中一条热点用于创作（共 {hotspots.length} 条）：
                 </div>
@@ -478,7 +478,7 @@ export function StudioDeskTab({
                 className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/70 py-2 text-[11px] text-slate-300 hover:text-cyan-300 transition-colors"
               >
                 {copiedGpt ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedGpt ? '已复制！直接粘贴到 ChatGPT 即可' : '顺便复制专属风格 Prompt（可贴去 GPT 精修）'}</span>
+                <span>{copiedGpt ? '已复制！直接粘贴到 ChatGPT 即可' : '复制风格提示词（去 GPT 精修）'}</span>
               </button>
             )}
           </div>
@@ -515,7 +515,7 @@ export function StudioDeskTab({
             </span>
           </div>
 
-          {genNotice && (
+          {genNotice && draftView === 'ready' && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
               <Info className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
               <span className="leading-relaxed">{genNotice}</span>
@@ -585,7 +585,11 @@ export function StudioDeskTab({
                               : 'border-rose-500/30 bg-rose-500/20 text-rose-400'
                           }`}
                         >
-                          {draft.complianceStatus}
+                          {draft.complianceStatus === 'PASS'
+                            ? '合规通过'
+                            : draft.complianceStatus === 'FLAGGED'
+                            ? '需复核'
+                            : '高危拦截'}
                         </span>
                       </div>
                     </div>
@@ -644,7 +648,7 @@ export function StudioDeskTab({
                             className="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs text-slate-200 hover:text-white transition-colors"
                           >
                             <Send className="h-3.5 w-3.5 text-cyan-400" />
-                            <span>复制并去 X 发</span>
+                            <span>复制并打开 X</span>
                           </button>
                         )}
 

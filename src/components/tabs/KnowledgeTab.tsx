@@ -407,7 +407,15 @@ export function KnowledgeTab({ creatorHandle, onRefreshStats }: KnowledgeTabProp
                       {post.category || '未分类'}
                     </span>
                     <span className="rounded-md bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-400">
-                      来源: {post.sourceType}
+                      来源:{' '}
+                      {{
+                        manual: '手动录入',
+                        csv: 'CSV 导入',
+                        json: 'JSON 归档',
+                        excel: 'Excel 导入',
+                        text: '文本导入',
+                        x_api: 'X 接口'
+                      }[post.sourceType as string] || post.sourceType}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">

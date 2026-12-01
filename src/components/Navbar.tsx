@@ -141,7 +141,7 @@ export function Navbar({
         <div className="hidden lg:flex items-center gap-3 text-xs text-slate-400">
           <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1">
             <Database className="h-3.5 w-3.5 text-blue-400" />
-            <span>SQLite WAL</span>
+            <span>本地安全存储</span>
           </div>
           <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1">
             <Radio className="h-3.5 w-3.5 text-emerald-400" />

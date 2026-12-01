@@ -405,7 +405,7 @@ export class StudioDeskService {
       rawDrafts = llmResponse.drafts;
       modelUsed = llmResponse.modelUsed;
     } else {
-      notice = '尚未在服务端 .env.local 配置 DEEPSEEK_API_KEY（或模型请求失败）。以下为基于你选定目标生成的结构化待润色骨架；填入 DEEPSEEK_API_KEY 后将自动按你的风格直接出成品，也可点击“复制专属 Prompt 去 GPT”。';
+      notice = '尚未在服务端 .env.local 配置 DEEPSEEK_API_KEY（或模型请求失败）。以下为基于你选定目标生成的结构化待润色骨架；填入 DEEPSEEK_API_KEY 后将自动按你的风格直接出成品，也可点击“复制风格提示词（去 GPT 精修）”。';
       const fallbackAngles = [
         `${goalMeta.label} · 个人真实视角切入`,
         `${goalMeta.label} · 反常识痛点拆解`,
