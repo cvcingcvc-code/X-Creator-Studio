@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db/client';
 
@@ -11,6 +12,25 @@ export interface GuardOptions {
 }
 
 const rateBuckets = new Map<string, number[]>();
+const MAX_RATE_BUCKETS = 2000;
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function pruneExpiredBuckets(now: number, windowMs: number): void {
+  if (rateBuckets.size <= MAX_RATE_BUCKETS) return;
+  for (const [key, timestamps] of rateBuckets.entries()) {
+    const active = timestamps.filter((ts) => now - ts < windowMs);
+    if (active.length === 0) {
+      rateBuckets.delete(key);
+    } else {
+      rateBuckets.set(key, active);
+    }
+  }
+}
 
 function getClientKey(req: NextRequest): string {
   const forwarded = req.headers.get('x-forwarded-for');
@@ -43,7 +63,7 @@ export function enforceApiGuard(req: NextRequest, options: GuardOptions = {}): N
       : '';
     const provided = headerPasscode || bearerPasscode;
 
-    if (!provided || provided !== expectedPasscode) {
+    if (!provided || !timingSafeEqualString(provided, expectedPasscode)) {
       return NextResponse.json(
         {
           error: '未授权访问：服务端已启用访问口令保护，请在请求头中提供有效的 x-studio-passcode。',
@@ -61,6 +81,7 @@ export function enforceApiGuard(req: NextRequest, options: GuardOptions = {}): N
   // 2. 每分钟滑动窗口限流
   const now = Date.now();
   const windowMs = 60_000;
+  pruneExpiredBuckets(now, windowMs);
   const maxPerMin = options.isAiGeneration
     ? Math.max(1, Number(process.env.AI_BATCH_RATE_LIMIT_PER_MIN || 10))
     : Math.max(1, Number(process.env.API_RATE_LIMIT_PER_MIN || 60));
@@ -79,15 +100,18 @@ export function enforceApiGuard(req: NextRequest, options: GuardOptions = {}): N
   history.push(now);
   rateBuckets.set(bucketKey, history);
 
-  // 3. 每日 AI 生成条目预算熔断
+  // 3. 每日 AI 生成条目预算熔断（合并统计批量工厂 generation_items 与今日创作台 studio_drafts）
   if (options.isAiGeneration && options.requestedItemCount && options.requestedItemCount > 0) {
     const dailyMaxItems = Math.max(1, Number(process.env.AI_DAILY_MAX_ITEMS || 100));
     const todayPrefix = new Date().toISOString().slice(0, 10);
     const db = getDb();
-    const row = db
+    const factoryRow = db
       .prepare(`SELECT COUNT(*) AS cnt FROM generation_items WHERE created_at LIKE ?`)
       .get(`${todayPrefix}%`) as { cnt: number } | undefined;
-    const todayUsed = Number(row?.cnt || 0);
+    const studioRow = db
+      .prepare(`SELECT COUNT(*) AS cnt FROM studio_drafts WHERE created_at LIKE ?`)
+      .get(`${todayPrefix}%`) as { cnt: number } | undefined;
+    const todayUsed = Number(factoryRow?.cnt || 0) + Number(studioRow?.cnt || 0);
 
     if (todayUsed + options.requestedItemCount > dailyMaxItems) {
       return NextResponse.json(

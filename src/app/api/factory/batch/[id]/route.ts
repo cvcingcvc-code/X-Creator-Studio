@@ -2,11 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { CreationFactoryService } from '@/lib/factory/creation-factory.service';
 import { getDb } from '@/lib/db/client';
 import { enforceApiGuard } from '@/lib/security/api-guard';
+import { validateImageUrlInput } from '@/lib/security/url';
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const blocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (blocked) return blocked;
+
   const { id } = await params;
   const db = getDb();
 
@@ -48,14 +52,19 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const blocked = enforceApiGuard(req);
-  if (blocked) return blocked;
-
   try {
     const { id } = await params;
     const body = await req.json();
     const action = body.action; // 'regenerate' | 'confirm' | 'pause' | 'resume'
     const itemId = body.itemId;
+
+    const blocked = enforceApiGuard(
+      req,
+      action === 'regenerate'
+        ? { isAiGeneration: true, requestedItemCount: 1 }
+        : {}
+    );
+    if (blocked) return blocked;
 
     if (action === 'pause' || action === 'resume') {
       const updatedBatch = CreationFactoryService.updateBatchStatus(
@@ -108,9 +117,18 @@ export async function PATCH(
       return NextResponse.json({ error: '必须指定 itemId' }, { status: 400 });
     }
 
+    let sanitizedImageUrl: string | undefined = undefined;
+    if (body.imageUrl !== undefined) {
+      const check = validateImageUrlInput(body.imageUrl);
+      if (!check.valid) {
+        return NextResponse.json({ error: check.reason || '无效的图片输入' }, { status: 400 });
+      }
+      sanitizedImageUrl = check.value;
+    }
+
     const updatedItem = await CreationFactoryService.updateItem(id, body.itemId, {
       generatedText: body.generatedText,
-      imageUrl: body.imageUrl,
+      imageUrl: sanitizedImageUrl,
       topic: body.topic,
       angle: body.angle
     });

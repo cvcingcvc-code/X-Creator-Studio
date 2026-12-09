@@ -145,6 +145,10 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
 
   const handleUploadImage = (itemId: string, file?: File) => {
     if (!currentBatch || !file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      alert('单张配图大小不能超过 4 MB，请压缩后重新上传。');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = async () => {
       const dataUrl = typeof reader.result === 'string' ? reader.result : '';
@@ -164,6 +168,8 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
             ...prev,
             items: prev.items.map((it: any) => (it.id === itemId ? data.item : it))
           }));
+        } else {
+          alert(`上传图片失败: ${data.error || '未知错误'}`);
         }
       } catch (err: any) {
         alert(`上传图片失败: ${err.message}`);

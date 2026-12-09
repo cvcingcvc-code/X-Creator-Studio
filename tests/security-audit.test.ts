@@ -5,7 +5,13 @@ import { enforceApiGuard, resetApiGuardForTests } from '../src/lib/security/api-
 import { assertSafeRemoteUrl, ImageHasher } from '../src/lib/originality/image-hasher';
 import { validateSafeRegexPattern } from '../src/lib/compliance/compliance-engine.service';
 import { escapeCsvCell } from '../src/lib/security/csv';
-import { getPersistenceStatus } from '../src/lib/db/client';
+import { sanitizeHttpUrl, validateImageUrlInput } from '../src/lib/security/url';
+import { getPersistenceStatus, getDb } from '../src/lib/db/client';
+import { POST as studioGeneratePost } from '../src/app/api/studio/generate/route';
+import { GET as studioDraftsGet } from '../src/app/api/studio/drafts/route';
+import { POST as studioHotspotsPost } from '../src/app/api/studio/hotspots/route';
+import { GET as searchLiveGet } from '../src/app/api/search/live/route';
+import { POST as originalityAuditPost } from '../src/app/api/originality/audit/route';
 
 describe('安全审计修复项专项验证 (P0/P1/P2)', () => {
   const originalEnv = { ...process.env };
@@ -114,5 +120,68 @@ describe('安全审计修复项专项验证 (P0/P1/P2)', () => {
     const status = getPersistenceStatus();
     expect(status.isEphemeralWarning).toBe(true);
     expect(status.warningMessage).toContain('持久化');
+  });
+
+  it('8. 全量 API 路由（含今日创作台、搜索雷达、原创性查重）启用口令后严格返回 401', async () => {
+    process.env.STUDIO_ACCESS_PASSCODE = 'strict-pass-2026';
+
+    const r1 = await studioGeneratePost(new NextRequest('http://localhost:3000/api/studio/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hotspotText: '测试热点', goalType: 'engagement', count: 1 })
+    }));
+    expect(r1.status).toBe(401);
+
+    const r2 = await studioDraftsGet(new NextRequest('http://localhost:3000/api/studio/drafts'));
+    expect(r2.status).toBe(401);
+
+    const r3 = await studioHotspotsPost(new NextRequest('http://localhost:3000/api/studio/hotspots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawText: '测试热点' })
+    }));
+    expect(r3.status).toBe(401);
+
+    const r4 = await searchLiveGet(new NextRequest('http://localhost:3000/api/search/live?q=AI'));
+    expect(r4.status).toBe(401);
+
+    const r5 = await originalityAuditPost(new NextRequest('http://localhost:3000/api/originality/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '测试原创性查重文本' })
+    }));
+    expect(r5.status).toBe(401);
+  });
+
+  it('9. 每日 AI 生成配额熔断同时计入 studio_drafts 与 generation_items', () => {
+    delete process.env.STUDIO_ACCESS_PASSCODE;
+    process.env.AI_DAILY_MAX_ITEMS = '2';
+
+    const db = getDb();
+    const now = new Date().toISOString();
+    const testId = `sd_budget_test_${Date.now()}`;
+    db.prepare(`
+      INSERT INTO studio_drafts (
+        id, creator_handle, hotspot_title, goal_type, angle, main_text, created_at, updated_at
+      ) VALUES (?, '@budget_test', '测试', 'engagement', '角度', '内容', ?, ?)
+    `).run(testId, now, now);
+
+    try {
+      const req = new NextRequest('http://localhost:3000/api/studio/generate', { method: 'POST' });
+      const blocked = enforceApiGuard(req, { isAiGeneration: true, requestedItemCount: 2 });
+      expect(blocked?.status).toBe(429);
+    } finally {
+      db.prepare('DELETE FROM studio_drafts WHERE id = ?').run(testId);
+    }
+  });
+
+  it('10. URL 协议清洗拦截 javascript:/data: XSS 链接，配图校验限制非法协议与超大体积', () => {
+    expect(sanitizeHttpUrl('javascript:alert(1)')).toBe('');
+    expect(sanitizeHttpUrl('data:text/html,<script>alert(1)</script>')).toBe('');
+    expect(sanitizeHttpUrl('https://x.com/creator/status/123')).toBe('https://x.com/creator/status/123');
+
+    expect(validateImageUrlInput('javascript:alert(1)').valid).toBe(false);
+    expect(validateImageUrlInput('data:image/png;base64,iVBORw0KGgo=').valid).toBe(true);
+    expect(validateImageUrlInput('data:image/png;base64,' + 'A'.repeat(100), 50).valid).toBe(false);
   });
 });

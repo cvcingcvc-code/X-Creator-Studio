@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { StudioDeskService } from '@/lib/studio/studio-desk.service';
+import { enforceApiGuard } from '@/lib/security/api-guard';
 
 export async function GET(req: NextRequest) {
+  const blocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (blocked) return blocked;
+
   const { searchParams } = new URL(req.url);
   const handle = searchParams.get('handle') || '@creator';
   const filter = searchParams.get('status') as 'ready' | 'published' | null;
@@ -13,6 +17,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const blocked = enforceApiGuard(req);
+  if (blocked) return blocked;
+
   try {
     const body = await req.json();
     const draftId = String(body.draftId || '').trim();
@@ -34,6 +41,9 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const blocked = enforceApiGuard(req);
+  if (blocked) return blocked;
+
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id');
   if (!id) {

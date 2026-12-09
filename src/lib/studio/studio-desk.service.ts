@@ -4,6 +4,7 @@ import { HotspotItem, StudioDraft, StudioGoalType } from '@/types';
 import { OriginalityService } from '@/lib/originality/originality.service';
 import { ComplianceEngineService } from '@/lib/compliance/compliance-engine.service';
 import { KnowledgeImporterService } from '@/lib/knowledge/knowledge-importer.service';
+import { sanitizeHttpUrl } from '@/lib/security/url';
 
 export interface GenerateStudioDraftOptions {
   creatorHandle: string;
@@ -227,7 +228,11 @@ export class StudioDeskService {
     styleExamples: string[];
     recentSummaries: string[];
     count: number;
-  }): Promise<{ drafts: Array<{ angle: string; mainText: string; firstComment: string }>; modelUsed: string } | null> {
+  }): Promise<{
+    drafts: Array<{ angle: string; mainText: string; firstComment: string }>;
+    modelUsed: string;
+    errorReason?: string;
+  } | null> {
     const llm = this.resolveTextLlmConfig();
     if (!llm.configured) return null;
 
@@ -288,15 +293,33 @@ export class StudioDeskService {
       });
       clearTimeout(timeout);
 
-      if (!res.ok) return null;
+      if (!res.ok) {
+        return {
+          drafts: [],
+          modelUsed: `${llm.provider} (${llm.model})`,
+          errorReason: `${llm.provider} 接口返回 HTTP ${res.status}（请检查 API Key、账户余额或模型名称）`
+        };
+      }
       const data = await res.json();
       const rawContent = data.choices?.[0]?.message?.content?.trim();
-      if (!rawContent) return null;
+      if (!rawContent) {
+        return {
+          drafts: [],
+          modelUsed: `${llm.provider} (${llm.model})`,
+          errorReason: `${llm.provider} 返回内容为空`
+        };
+      }
 
       const cleanedJson = rawContent.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
       const parsed = JSON.parse(cleanedJson);
       const list = Array.isArray(parsed.drafts) ? parsed.drafts : [];
-      if (list.length === 0) return null;
+      if (list.length === 0) {
+        return {
+          drafts: [],
+          modelUsed: `${llm.provider} (${llm.model})`,
+          errorReason: `${llm.provider} 未按预期 JSON 格式返回草稿列表`
+        };
+      }
 
       return {
         modelUsed: `${llm.provider} (${llm.model})`,
@@ -306,8 +329,15 @@ export class StudioDeskService {
           firstComment: String(d.firstComment || '').trim()
         })).filter((d: any) => d.mainText.length > 0)
       };
-    } catch {
-      return null;
+    } catch (err: any) {
+      const reason = err?.name === 'AbortError'
+        ? `${llm.provider} 请求超时（30 秒）`
+        : `${llm.provider} 调用异常（${String(err?.message || '网络或解析失败').slice(0, 80)}）`;
+      return {
+        drafts: [],
+        modelUsed: `${llm.provider} (${llm.model})`,
+        errorReason: reason
+      };
     }
   }
 
@@ -405,7 +435,9 @@ export class StudioDeskService {
       rawDrafts = llmResponse.drafts;
       modelUsed = llmResponse.modelUsed;
     } else {
-      notice = '尚未在服务端 .env.local 配置 DEEPSEEK_API_KEY（或模型请求失败）。以下为基于你选定目标生成的结构化待润色骨架；填入 DEEPSEEK_API_KEY 后将自动按你的风格直接出成品，也可点击“复制风格提示词（去 GPT 精修）”。';
+      notice = llmResponse?.errorReason
+        ? `已检测到模型配置，但调用失败：${llmResponse.errorReason}。系统已降级为你生成结构化待润色骨架，你也可点击“复制风格提示词（去 GPT 精修）”。`
+        : '尚未在服务端 .env.local 配置 DEEPSEEK_API_KEY。以下为基于你选定目标生成的结构化待润色骨架；填入 DEEPSEEK_API_KEY 后将自动按你的风格直接出成品，也可点击“复制风格提示词（去 GPT 精修）”。';
       const fallbackAngles = [
         `${goalMeta.label} · 个人真实视角切入`,
         `${goalMeta.label} · 反常识痛点拆解`,
@@ -503,7 +535,7 @@ export class StudioDeskService {
 
     return {
       drafts: savedDrafts,
-      llmUsed: Boolean(llmResponse),
+      llmUsed: Boolean(llmResponse && llmResponse.drafts.length > 0),
       notice,
       gptBridgePrompt
     };
@@ -574,11 +606,13 @@ export class StudioDeskService {
         throw new Error('该文案已被合规引擎标记为高风险 (BLOCKED)，禁止标记发布');
       }
 
+      const safePublishedUrl = sanitizeHttpUrl(publishedUrl);
+
       db.prepare(`
         UPDATE studio_drafts
         SET status = 'published', published_at = ?, published_url = ?, updated_at = ?
         WHERE id = ?
-      `).run(now, (publishedUrl || '').trim(), now, draftId);
+      `).run(now, safePublishedUrl, now, draftId);
 
       // 若关联了热点，标记热点为已使用
       if (row.hotspot_id) {
@@ -592,7 +626,7 @@ export class StudioDeskService {
           postId: `studio_${draftId}`,
           originalText: row.main_text,
           publishedAt: now,
-          originalUrl: (publishedUrl || '').trim(),
+          originalUrl: safePublishedUrl,
           theme: row.hotspot_title || row.angle,
           status: 'published'
         }],

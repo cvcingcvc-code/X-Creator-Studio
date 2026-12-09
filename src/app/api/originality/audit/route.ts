@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { OriginalityService } from '@/lib/originality/originality.service';
+import { enforceApiGuard } from '@/lib/security/api-guard';
 
 export async function POST(req: NextRequest) {
+  const blocked = enforceApiGuard(req);
+  if (blocked) return blocked;
+
   try {
     const body = await req.json();
     const { text, creatorHandle, imageUrl, batchId } = body;

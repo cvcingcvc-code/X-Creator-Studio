@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db/client';
+import { sanitizeHttpUrl } from '@/lib/security/url';
 import { ComplianceAuditResult, ComplianceRule } from '@/types';
 
 export interface AuditTargetInput {
@@ -92,7 +93,8 @@ export class ComplianceEngineService {
 
     const id = existing?.id || input.id || `rule_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const region = input.region || 'Global';
-    const officialSourceUrl = input.officialSourceUrl || 'https://help.x.com/en/rules-and-policies';
+    const officialSourceUrl =
+      sanitizeHttpUrl(input.officialSourceUrl) || 'https://help.x.com/en/rules-and-policies';
     const ruleVersion = input.ruleVersion || '2026.2';
     const regexPattern = input.regexPattern || '';
     const regexCheck = validateSafeRegexPattern(regexPattern);

@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { StudioDeskService } from '@/lib/studio/studio-desk.service';
+import { enforceApiGuard } from '@/lib/security/api-guard';
 import { StudioGoalType } from '@/types';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const count = Math.min(Math.max(Number(body.count || 3), 1), 5);
+
+    const blocked = enforceApiGuard(req, {
+      isAiGeneration: true,
+      requestedItemCount: count
+    });
+    if (blocked) return blocked;
+
     const creatorHandle = body.creatorHandle || '@creator';
     const goalType = (['engagement', 'exposure', 'app_validation', 'custom'].includes(body.goalType)
       ? body.goalType
@@ -17,7 +26,7 @@ export async function POST(req: NextRequest) {
       hotspotTitle: body.hotspotTitle,
       goalType,
       goalDetail: body.goalDetail,
-      count: Number(body.count || 3)
+      count
     });
 
     return NextResponse.json({ success: true, ...result });

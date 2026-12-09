@@ -1,4 +1,5 @@
 import { SearchProvider, SearchOptions, ProviderSearchResult } from './provider.interface';
+import { sanitizeHttpUrl } from '@/lib/security/url';
 import { SearchItem } from '@/types';
 
 export class RssSearchProvider implements SearchProvider {
@@ -86,11 +87,12 @@ export class RssSearchProvider implements SearchProvider {
         }
       }
 
-      if (title && link) {
+      const safeLink = sanitizeHttpUrl(link);
+      if (title && safeLink) {
         items.push({
-          id: `rss_${Buffer.from(link).toString('base64').slice(0, 16)}`,
+          id: `rss_${Buffer.from(safeLink).toString('base64').slice(0, 16)}`,
           title,
-          url: link.trim(),
+          url: safeLink,
           source: `RSS: ${feedName}`,
           summary: rawDesc.slice(0, 200),
           publishedAt,

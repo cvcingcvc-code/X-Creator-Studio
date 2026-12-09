@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import * as XLSX from 'xlsx';
 import { getDb } from '@/lib/db/client';
+import { sanitizeHttpUrl } from '@/lib/security/url';
 import { KnowledgePost, ImportResult } from '@/types';
 
 export interface RawPostInput {
@@ -174,7 +175,9 @@ export class KnowledgeImporterService {
           cleanText,
           textHash,
           post.publishedAt || now,
-          post.originalUrl || (post.postId ? `https://x.com/${creatorHandle.replace('@', '')}/status/${post.postId}` : ''),
+          sanitizeHttpUrl(
+            post.originalUrl || (post.postId ? `https://x.com/${creatorHandle.replace('@', '')}/status/${post.postId}` : '')
+          ),
           JSON.stringify(post.mediaUrls || []),
           meta.theme,
           post.coreViewpoint || meta.coreViewpoint,

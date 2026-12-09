@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ComplianceEngineService, validateSafeRegexPattern } from '@/lib/compliance/compliance-engine.service';
 import { enforceApiGuard } from '@/lib/security/api-guard';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const blocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (blocked) return blocked;
+
   const rules = ComplianceEngineService.getActiveRules();
   return NextResponse.json({ total: rules.length, rules });
 }

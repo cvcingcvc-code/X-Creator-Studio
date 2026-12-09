@@ -4,6 +4,9 @@ import { KnowledgeImporterService } from '@/lib/knowledge/knowledge-importer.ser
 import { enforceApiGuard } from '@/lib/security/api-guard';
 
 export async function GET(req: NextRequest) {
+  const blocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (blocked) return blocked;
+
   const { searchParams } = new URL(req.url);
   const handle = searchParams.get('handle') || '@creator';
   const category = searchParams.get('category');

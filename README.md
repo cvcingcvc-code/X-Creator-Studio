@@ -20,6 +20,11 @@
 
 ## 核心能力模块
 
+### 0. 今日创作台（Studio Desk · 默认首页）
+- **热点一键导入**：支持粘贴同事或 Grok 搜集的多条热点（`---` 或空行分隔），自动 SHA-256 去重入库。
+- **目标驱动 DeepSeek / OpenAI 生成**：支持 4 大运营目标（引导互动 / 增加曝光 / 做 APP 蓄水 / 自定义目标），自动注入创作者历史高赞风格样本（Few-Shot）与近期已发观点防重摘要，单次生成 3 版差异化推文与首评引导语；并自动生成可一键复制的 ChatGPT 精修提示词。
+- **一键复制与发布防重闭环**：支持一键复制主帖/首评、跳转 X Web Intent，点击「标记已发」后自动回写长期知识库，后续生成与查重自动避开重复角度。
+
 ### 1. 长期个人创作知识库与知识图谱
 - **多格式导入**：支持 X 归档 JSON、Analytics CSV / Excel（`.xlsx`）、多篇纯文本（`---` 分隔）与手动录入。
 - **严格幂等去重**：通过 `(creator_handle, post_id)` 联合唯一约束与 `SHA-256` 正文哈希防重，重复导入自动跳过。
@@ -52,21 +57,23 @@
 
 ## 本地开发与云端部署
 
-### 1. 安装依赖与配置环境
+### 1. 一键本地启动（Windows）
+双击项目根目录的 `start-local.bat`：
+- 首次运行会自动从 `.env.example` 复制生成 `.env.local`，并执行生产构建；
+- 在 `.env.local` 中填入 `DEEPSEEK_API_KEY`（或 `LLM_API_KEY`）即可启用真实 AI 风格生成；
+- 自动启动本地服务并打开 `http://localhost:3000`。
+
+### 2. 手动安装与验证
 ```bash
 npm install
 cp .env.example .env.local
-```
-在 `.env.local` 中按需配置服务端密钥（禁止将 `.env.local` 提交到 Git 仓库）。
-
-### 2. 类型检查、测试与构建
-```bash
 npm run typecheck
 npm run test
 npm run build
 npm run start
 ```
 
-### 3. 云端持久化部署建议
+### 3. 公网部署与服务端安全护栏
 - **数据库持久化**：本项目使用 Node.js 22+ 原生 `node:sqlite`（WAL 模式）。请勿依赖 Vercel 等无状态 Serverless 平台的临时目录作为正式知识库；推荐部署在支持持久卷（Persistent Volume）的容器环境（如 Railway、Fly.io、Render、Docker VPS），并将 `DATABASE_PATH` 指向持久化挂载卷（例如 `/data/x-creator.db`）。
+- **访问口令与防刷熔断**：公网部署时请在环境变量中配置 `STUDIO_ACCESS_PASSCODE`（所有 API 统一校验 `x-studio-passcode` 或 `Authorization: Bearer`），并按需调整 `API_RATE_LIMIT_PER_MIN`、`AI_BATCH_RATE_LIMIT_PER_MIN` 与 `AI_DAILY_MAX_ITEMS`（每日生成上限合并统计批量工坊与今日创作台）。
 - **密钥隔离**：所有大模型、生图、搜索与 X 凭证必须通过云平台 Secrets/Environment Variables 注入服务端。
