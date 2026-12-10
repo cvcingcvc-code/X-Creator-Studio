@@ -20,7 +20,10 @@ import {
   Info,
   Save,
   RotateCcw,
-  AlertTriangle
+  AlertTriangle,
+  Clock,
+  MessageSquarePlus,
+  BookMarked
 } from 'lucide-react';
 import { StudioGoalType } from '@/types';
 
@@ -36,8 +39,10 @@ const GOAL_CARDS: Array<{
   desc: string;
   icon: any;
 }> = [
-  { id: 'engagement', label: '引导互动', desc: '拉高评论回复与讨论', icon: MessageSquare },
-  { id: 'exposure', label: '增加曝光', desc: '强钩子、高停留转发', icon: TrendingUp },
+  { id: 'exposure', label: '增加曝光', desc: '实战锐评强钩子、零外链', icon: TrendingUp },
+  { id: 'engagement', label: '引导互动', desc: '拉高评论回复与真实讨论', icon: MessageSquare },
+  { id: 'reply_value', label: '大 V 价值热评', desc: '45-95字增量评、拒水评', icon: MessageSquarePlus },
+  { id: 'xhs_repurpose', label: '小红书科普分流', desc: '硬核科普转小红书收藏流', icon: BookMarked },
   { id: 'app_validation', label: '做 APP 蓄水', desc: '试探痛点、攒种子用户', icon: Smartphone },
   { id: 'custom', label: '自定义目标', desc: '输入本次特定目的', icon: Edit3 }
 ];
@@ -368,6 +373,65 @@ export function StudioDeskTab({
         </div>
       </div>
 
+      {/* X Publish Cadence Guard Banner */}
+      {summary?.cadence && (
+        <div
+          className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+            summary.cadence.status === 'ready'
+              ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-200'
+              : summary.cadence.status === 'cooldown'
+              ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+              : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <Clock
+              className={`h-4 w-4 shrink-0 mt-0.5 ${
+                summary.cadence.status === 'ready'
+                  ? 'text-emerald-400'
+                  : summary.cadence.status === 'cooldown'
+                  ? 'text-amber-400'
+                  : 'text-rose-400'
+              }`}
+            />
+            <div className="space-y-0.5">
+              <div className="font-semibold flex flex-wrap items-center gap-2">
+                <span>
+                  X 主帖发帖节奏护栏：今日主帖 {summary.cadence.publishedTodayCount} / {summary.cadence.recommendedDailyMax} 条
+                </span>
+                <span className="rounded-full bg-slate-900/70 px-2 py-0.5 text-[10px] font-mono">
+                  {summary.cadence.status === 'ready'
+                    ? '黄金发布窗口'
+                    : summary.cadence.status === 'cooldown'
+                    ? `冷却中 · 建议间隔 ${summary.cadence.cooldownHours}h`
+                    : '今日主帖已达建议上限'}
+                </span>
+              </div>
+              <p className="text-[11px] opacity-90 leading-relaxed">{summary.cadence.advice}</p>
+            </div>
+          </div>
+
+          {summary.cadence.status !== 'ready' && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setGoalType('reply_value')}
+                className="rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 transition-colors"
+              >
+                切至大 V 价值热评 →
+              </button>
+              <button
+                type="button"
+                onClick={() => setGoalType('xhs_repurpose')}
+                className="rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-1.5 text-[11px] text-slate-200 hover:text-white transition-colors"
+              >
+                转小红书科普
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main 2-column workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN (5 cols): Import Hotspots + Pick Goal + Generate */}
@@ -503,7 +567,11 @@ export function StudioDeskTab({
               value={goalDetail}
               onChange={e => setGoalDetail(e.target.value)}
               placeholder={
-                goalType === 'app_validation'
+                goalType === 'reply_value'
+                  ? '补充你的实战经历/数据点（可选，系统将融入 45-95 字高价值评论）'
+                  : goalType === 'xhs_repurpose'
+                  ? '补充小红书目标人群或想突出的省钱/避坑点（可选）'
+                  : goalType === 'app_validation'
                   ? '补充 APP 方向（可选，如：帮独立开发者做内容防重的小工具）'
                   : '补充本次具体目标或想引导的观点（可选）'
               }
@@ -514,7 +582,13 @@ export function StudioDeskTab({
               rows={2}
               value={quickIdeaText}
               onChange={e => setQuickIdeaText(e.target.value)}
-              placeholder="或者不选上方热点，直接在这里输入一句临时想法..."
+              placeholder={
+                goalType === 'reply_value'
+                  ? '直接粘贴大 V 刚发 30 分钟内的热帖原文，一键生成 3 条 45-95 字高价值评论...'
+                  : goalType === 'xhs_repurpose'
+                  ? '直接粘贴你想转去小红书的 X 科普原帖或知识点...'
+                  : '或者不选上方热点，直接在这里输入一句临时想法...'
+              }
               className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
             />
 

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getDb } from '@/lib/db/client';
-import { HotspotItem, StudioDraft, StudioGoalType } from '@/types';
+import { HotspotItem, PublishCadenceStatus, StudioDraft, StudioGoalType } from '@/types';
 import { OriginalityService } from '@/lib/originality/originality.service';
 import { ComplianceEngineService } from '@/lib/compliance/compliance-engine.service';
 import { KnowledgeImporterService } from '@/lib/knowledge/knowledge-importer.service';
@@ -19,19 +19,27 @@ export interface GenerateStudioDraftOptions {
 const GOAL_INSTRUCTIONS: Record<StudioGoalType, { label: string; guide: string }> = {
   engagement: {
     label: '引导互动',
-    guide: '目标是拉高评论区回复率与真实讨论：抛出一针见血的个人体验或行业争议点，留出讨论缺口，结尾用具体的二选一或开放式实操问题邀请同行留言。'
+    guide: '目标是拉高评论区回复率与真实讨论：抛出一针见血的个人体验或行业争议点（反常识/实战踩坑），留出讨论缺口，结尾用具体的二选一或开放式实操问题邀请同行留言。严禁发无信息量预告帖。'
   },
   exposure: {
     label: '增加曝光',
-    guide: '目标是拉高浏览量、停留与转发：首句必须有强信息增量或反差感 Hook（前 2 行直接抓住注意力），正文用短句和清晰分行提升手机端可读性，给出有共鸣或可直接收藏的洞察。'
+    guide: '目标是进入 X For You 公域推荐池并拉高收藏/转发：首句必须给强反差或实战结论 Hook（前 2 行直接抓住注意力），聚焦 AI 实战落地/反共识锐评/真实复盘，严禁写成教科书定义科普，主帖严禁放外链，结尾引导收藏或讨论。'
+  },
+  reply_value: {
+    label: '大 V 价值热评',
+    guide: '目标是作为蓝标账号在大 V 热帖发布 30 分钟内抢占高赞前排评论，将大 V 精准粉丝引流回自己主页：严禁写“说得太对了”“果断关注一手”等 20 字以内的无效水评！每条回复控制在 45-95 字，严格按三段公式：1) 一句话提炼/接住对方核心观点；2) 补充 1 个你自己的实战踩坑细节或量化数据；3) 抛出 1 个有信息增量的延伸视角或轻提问。firstComment 留空或写可追评的补充一句。'
   },
   app_validation: {
     label: '为后续做 APP 蓄水/测需求',
-    guide: '目标是为将来做独立 APP 铺路与验证真实需求：绝对不要写成生硬广告！而是用 Build in Public（公开探索）口吻，从热点切入一个普通人/目标用户真实会遇到的痛点，自然探讨“如果做一个极简小工具/APP 解决这件事，大家最在意什么功能？”，收集真实反馈与潜在种子用户。'
+    guide: '目标是为将来做独立 APP 铺路与验证真实需求：绝对不要写成生硬广告！而是用 Build in Public（公开探索）口吻，从热点切入一个目标用户真实会遇到的痛点，自然探讨“如果做一个极简小工具/APP 解决这件事，大家最在意什么功能？”，收集真实反馈与潜在种子用户。'
+  },
+  xhs_repurpose: {
+    label: '小红书科普分流',
+    guide: '目标是把硬核 AI 概念或长干货转成适合小红书收藏流的科普图文脚本（避免在 X 沉底，实现一鱼两吃）：首行给出吸睛小红书标题（含痛点/数字/小白秒懂钩子），正文按“场景痛点 → 大白话类比拆解 → 3步实操清单 → 避坑提醒”清晰分段，firstComment 给出适合放评论区置顶的引导收藏/互动话术。'
   },
   custom: {
     label: '自定义目标',
-    guide: '严格围绕用户填写的自定义目标展开表达，保持自然口语与真实感。'
+    guide: '严格围绕用户填写的自定义目标展开表达，保持自然口语与真实感，主帖不放外链。'
   }
 };
 
@@ -71,6 +79,84 @@ export class StudioDeskService {
   }
 
   /**
+   * 计算 X 主帖发帖节流冷却状态（防短时连发自相残杀与风控限流）
+   * 仅统计 X 主帖（排除大 V 评论区回复 reply_value 与小红书分流 xhs_repurpose）
+   */
+  public static getPublishCadence(creatorHandle: string): PublishCadenceStatus {
+    const db = getDb();
+    const recommendedDailyMax = 2;
+    const cooldownHours = 6;
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+
+    const todayRow = db.prepare(`
+      SELECT count(*) as c FROM studio_drafts
+      WHERE creator_handle = ?
+        AND status = 'published'
+        AND goal_type NOT IN ('reply_value', 'xhs_repurpose')
+        AND published_at LIKE ?
+    `).get(creatorHandle, `${todayPrefix}%`) as { c: number };
+
+    const lastRow = db.prepare(`
+      SELECT published_at FROM studio_drafts
+      WHERE creator_handle = ?
+        AND status = 'published'
+        AND goal_type NOT IN ('reply_value', 'xhs_repurpose')
+        AND published_at IS NOT NULL
+      ORDER BY published_at DESC
+      LIMIT 1
+    `).get(creatorHandle) as { published_at: string } | undefined;
+
+    const publishedTodayCount = Number(todayRow?.c || 0);
+    let minutesSinceLastPublish: number | null = null;
+    let remainingCooldownMinutes = 0;
+
+    if (lastRow?.published_at) {
+      const lastTs = Date.parse(lastRow.published_at);
+      if (!Number.isNaN(lastTs)) {
+        minutesSinceLastPublish = Math.max(0, Math.floor((Date.now() - lastTs) / 60000));
+        remainingCooldownMinutes = Math.max(0, cooldownHours * 60 - minutesSinceLastPublish);
+      }
+    }
+
+    if (publishedTodayCount >= recommendedDailyMax) {
+      return {
+        publishedTodayCount,
+        recommendedDailyMax,
+        cooldownHours,
+        minutesSinceLastPublish,
+        remainingCooldownMinutes,
+        status: 'daily_cap',
+        advice: `今日已发 ${publishedTodayCount} 条 X 主帖（已达每日建议上限 ${recommendedDailyMax} 条）。建议今天暂停发主帖，改用「大 V 价值热评」去头部账号评论区借势获客，或将科普素材转为「小红书科普分流」。`
+      };
+    }
+
+    if (remainingCooldownMinutes > 0) {
+      const remainHours = Math.floor(remainingCooldownMinutes / 60);
+      const remainMins = remainingCooldownMinutes % 60;
+      const remainLabel = remainHours > 0 ? `${remainHours} 小时 ${remainMins} 分钟` : `${remainMins} 分钟`;
+      return {
+        publishedTodayCount,
+        recommendedDailyMax,
+        cooldownHours,
+        minutesSinceLastPublish,
+        remainingCooldownMinutes,
+        status: 'cooldown',
+        advice: `距离上一条主帖发布不足 ${cooldownHours} 小时（建议再等待 ${remainLabel}），避免短时连发造成流量左右互搏；冷却期间优先使用「大 V 价值热评」刷精准曝光。`
+      };
+    }
+
+    return {
+      publishedTodayCount,
+      recommendedDailyMax,
+      cooldownHours,
+      minutesSinceLastPublish,
+      remainingCooldownMinutes: 0,
+      status: 'ready',
+      advice: `当前处于黄金发布窗口（今日已发 ${publishedTodayCount}/${recommendedDailyMax} 条主帖）。建议发 1 条高密度实战/锐评主帖，并在发帖后 30 分钟内积极回复评论。`
+    };
+  }
+
+  /**
    * 获取创作台顶部摘要与运行状态
    */
   public static getSummary(creatorHandle: string) {
@@ -93,6 +179,8 @@ export class StudioDeskService {
       SELECT count(*) as c FROM studio_drafts WHERE creator_handle = ? AND status = 'published'
     `).get(creatorHandle) as { c: number }).c;
 
+    const cadence = this.getPublishCadence(creatorHandle);
+
     return {
       creatorHandle,
       llmConfigured: llm.configured,
@@ -101,7 +189,8 @@ export class StudioDeskService {
       styleSamplesCount,
       pendingHotspotsCount,
       readyDraftsCount,
-      publishedDraftsCount
+      publishedDraftsCount,
+      cadence
     };
   }
 
@@ -438,28 +527,73 @@ export class StudioDeskService {
       notice = llmResponse?.errorReason
         ? `已检测到模型配置，但调用失败：${llmResponse.errorReason}。系统已降级为你生成结构化待润色骨架，你也可点击“复制风格提示词（去 GPT 精修）”。`
         : '尚未在服务端 .env.local 配置 DEEPSEEK_API_KEY。以下为基于你选定目标生成的结构化待润色骨架；填入 DEEPSEEK_API_KEY 后将自动按你的风格直接出成品，也可点击“复制风格提示词（去 GPT 精修）”。';
-      const fallbackAngles = [
-        `${goalMeta.label} · 个人真实视角切入`,
-        `${goalMeta.label} · 反常识痛点拆解`,
-        `${goalMeta.label} · 互动提问与需求验证`
-      ];
-      rawDrafts = Array.from({ length: count }).map((_, idx) => ({
-        angle: fallbackAngles[idx % fallbackAngles.length],
-        mainText: [
-          `【待润色草稿 #${idx + 1}｜目标：${goalMeta.label}】`,
-          `热点切入：${hotspotTitle}`,
-          goalDetail ? `聚焦方向：${goalDetail}` : '',
-          '',
-          `1. 先抛个人第一反应：这件事最值得注意的其实是背后的用户痛点。`,
-          `2. 结合你的真实经历补充 2 句具体细节或判断。`,
-          options.goalType === 'app_validation'
-            ? `3. 需求试探：如果做一个极简小工具/APP 专门解决这个卡点，你最希望它帮你省掉哪一步？`
-            : `3. 互动收尾：你平时遇到这种情况一般怎么处理？评论区聊聊。`
-        ].filter(Boolean).join('\n'),
-        firstComment: options.goalType === 'app_validation'
-          ? '我最近也在顺手整理这类痛点，想听听大家最真实的吐槽，点赞最高的痛点我先做个极简原型试试。'
-          : '顺手问一句，你是偏向保守观望还是直接上手实测的那一派？'
-      }));
+      const fallbackAngles =
+        options.goalType === 'reply_value'
+          ? [
+              '大 V 热评 · 实战踩坑补充视角（45-90字）',
+              '大 V 热评 · 量化数据/成本对比视角（45-90字）',
+              '大 V 热评 · 延伸追问与共鸣视角（45-90字）'
+            ]
+          : options.goalType === 'xhs_repurpose'
+          ? [
+              '小红书科普 · 小白秒懂大白话图解版',
+              '小红书科普 · 避坑清单与省钱实操版',
+              '小红书科普 · 场景痛点+3步上手教程版'
+            ]
+          : [
+              `${goalMeta.label} · 个人真实视角切入`,
+              `${goalMeta.label} · 反常识痛点拆解`,
+              `${goalMeta.label} · 互动提问与需求验证`
+            ];
+      rawDrafts = Array.from({ length: count }).map((_, idx) => {
+        if (options.goalType === 'reply_value') {
+          return {
+            angle: fallbackAngles[idx % fallbackAngles.length],
+            mainText: [
+              `你提到「${hotspotTitle.slice(0, 28)}」这个点非常戳中痛点。`,
+              goalDetail
+                ? `我最近在做 ${goalDetail} 时也踩过同款坑：真正卡住效率的往往不是工具本身，而是落地前没跑通最小闭环。`
+                : `我自己在实操里也验证过，光看概念很容易掉进无效折腾，把第一步成本和反馈周期压到最低才是关键。`,
+              `好奇问一句：你在实际跑这条链路时，目前最耗时间的是哪一环？`
+            ].join(''),
+            firstComment: ''
+          };
+        }
+        if (options.goalType === 'xhs_repurpose') {
+          return {
+            angle: fallbackAngles[idx % fallbackAngles.length],
+            mainText: [
+              `【小红书标题建议】小白也能秒懂！3 分钟讲透「${hotspotTitle.slice(0, 22)}」的底层逻辑`,
+              '',
+              `很多同学用 AI 时总觉得一头雾水，其实用生活里的场景一类比就通了：`,
+              `1. 痛点场景：为什么多数人第一步就踩坑？`,
+              `2. 大白话拆解：把核心概念拆成 3 个普通人能听懂的步骤。`,
+              `3. 实操清单：今天就能照着做的最小验证动作。`,
+              goalDetail ? `4. 补充重点：${goalDetail}` : '',
+              '',
+              `先点赞收藏防丢，下期拆解具体实操截图！`
+            ].filter(Boolean).join('\n'),
+            firstComment: '想看完整信息图合集或实操踩坑清单的同学，评论区扣「清单」我整理完发大家。'
+          };
+        }
+        return {
+          angle: fallbackAngles[idx % fallbackAngles.length],
+          mainText: [
+            `【待润色草稿 #${idx + 1}｜目标：${goalMeta.label}】`,
+            `热点切入：${hotspotTitle}`,
+            goalDetail ? `聚焦方向：${goalDetail}` : '',
+            '',
+            `1. 先抛个人第一反应：这件事最值得注意的其实是背后的用户痛点。`,
+            `2. 结合你的真实经历补充 2 句具体细节或判断。`,
+            options.goalType === 'app_validation'
+              ? `3. 需求试探：如果做一个极简小工具/APP 专门解决这个卡点，你最希望它帮你省掉哪一步？`
+              : `3. 互动收尾：你平时遇到这种情况一般怎么处理？评论区聊聊。`
+          ].filter(Boolean).join('\n'),
+          firstComment: options.goalType === 'app_validation'
+            ? '我最近也在顺手整理这类痛点，想听听大家最真实的吐槽，点赞最高的痛点我先做个极简原型试试。'
+            : '顺手问一句，你是偏向保守观望还是直接上手实测的那一派？'
+        };
+      });
     }
 
     const insertStmt = db.prepare(`

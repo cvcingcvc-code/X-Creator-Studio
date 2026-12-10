@@ -190,7 +190,23 @@ export interface CreationBatch {
 }
 
 // 8. 极简今日创作台（人工导入热点 -> 目标选定 -> 风格出稿 -> 一键复制与记账）
-export type StudioGoalType = 'engagement' | 'exposure' | 'app_validation' | 'custom';
+export type StudioGoalType =
+  | 'engagement'
+  | 'exposure'
+  | 'reply_value'
+  | 'app_validation'
+  | 'xhs_repurpose'
+  | 'custom';
+
+export interface PublishCadenceStatus {
+  publishedTodayCount: number;
+  recommendedDailyMax: number;
+  cooldownHours: number;
+  minutesSinceLastPublish: number | null;
+  remainingCooldownMinutes: number;
+  status: 'ready' | 'cooldown' | 'daily_cap';
+  advice: string;
+}
 
 export interface HotspotItem {
   id: string;

@@ -228,6 +228,21 @@ export class ComplianceEngineService {
       });
     }
 
+    // X 公域推荐算法降权提醒：主帖直放外部链接 / Telegram 群链接会显著压低 For You 分发权重
+    const externalLinks = cleanText.match(/(?:https?:\/\/[^\s]+|(?:^|\s)t\.me\/[^\s]+)/gi) || [];
+    if (externalLinks.length > 0) {
+      violations.push({
+        ruleCode: 'X_REACH_EXTERNAL_LINK_DEBOOST',
+        ruleName: '主帖外链曝光降权预警 (External Link Deboost)',
+        category: 'platform_spam',
+        severity: 'warning',
+        matchedPattern: (externalLinks[0] || '').trim().slice(0, 40),
+        explanation: 'X 算法会压低主帖内直接包含外部链接（含 t.me 群链、外站 URL）的 For You 公域推荐权重。',
+        officialSourceUrl: 'https://help.x.com/en/rules-and-policies/platform-manipulation',
+        suggestion: '建议将外链或社群入口移至评论区首评或个人主页 Bio 独立链接，主帖保持零外链以最大化自然曝光。'
+      });
+    }
+
     // 2. 规则库模式匹配（隐私、欺诈、版权、恶意言论等）
     for (const rule of rules) {
       // 正则检查（仅执行通过安全校验的正则，防止 ReDoS）

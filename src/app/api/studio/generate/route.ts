@@ -15,7 +15,14 @@ export async function POST(req: NextRequest) {
     if (blocked) return blocked;
 
     const creatorHandle = body.creatorHandle || '@creator';
-    const goalType = (['engagement', 'exposure', 'app_validation', 'custom'].includes(body.goalType)
+    const goalType = ([
+      'engagement',
+      'exposure',
+      'reply_value',
+      'app_validation',
+      'xhs_repurpose',
+      'custom'
+    ].includes(body.goalType)
       ? body.goalType
       : 'engagement') as StudioGoalType;
 

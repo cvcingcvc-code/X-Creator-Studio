@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { StudioDeskService } from '../src/lib/studio/studio-desk.service';
 import { KnowledgeImporterService } from '../src/lib/knowledge/knowledge-importer.service';
 import { OriginalityService } from '../src/lib/originality/originality.service';
+import { ComplianceEngineService } from '../src/lib/compliance/compliance-engine.service';
 import { getDb } from '../src/lib/db/client';
 
 describe('今日创作台（热点一键导入 -> 目标生成 -> 复制与发布防重闭环）', () => {
@@ -136,5 +137,62 @@ AI 编程工具价格战打响，独立开发者成本降到几乎为零
     });
     expect(recovered?.complianceStatus).toBe('PASS');
     expect(recovered?.firstComment).toContain('开头第一句');
+  });
+
+  it('5. 发帖节流冷却护栏：主帖发布触发 6 小时冷却与每日上限，大 V 热评不占主帖额度', async () => {
+    expect(StudioDeskService.getPublishCadence(handle).status).toBe('ready');
+
+    // 发布一条大 V 价值热评，不应占用主帖配额
+    const replyGen = await StudioDeskService.generateDrafts({
+      creatorHandle: handle,
+      hotspotText: '大 V 分享：为什么一人公司 90% 的失败都源于先写代码再找需求',
+      goalType: 'reply_value',
+      count: 1
+    });
+    expect(replyGen.drafts[0].mainText.length).toBeGreaterThanOrEqual(45);
+    StudioDeskService.markDraftAction(replyGen.drafts[0].id, 'publish');
+    expect(StudioDeskService.getPublishCadence(handle).status).toBe('ready');
+
+    // 发布第 1 条 X 主帖 -> 进入 cooldown
+    const post1 = await StudioDeskService.generateDrafts({
+      creatorHandle: handle,
+      hotspotText: '主帖测试 1：AI 自动化工作流真实降本复盘',
+      goalType: 'exposure',
+      count: 1
+    });
+    StudioDeskService.markDraftAction(post1.drafts[0].id, 'publish');
+    const c1 = StudioDeskService.getPublishCadence(handle);
+    expect(c1.status).toBe('cooldown');
+    expect(c1.publishedTodayCount).toBe(1);
+    expect(c1.remainingCooldownMinutes).toBeGreaterThan(0);
+
+    // 发布第 2 条 X 主帖 -> 达到每日建议上限 daily_cap
+    const post2 = await StudioDeskService.generateDrafts({
+      creatorHandle: handle,
+      hotspotText: '主帖测试 2：独立开发冷启动避坑总结',
+      goalType: 'engagement',
+      count: 1
+    });
+    StudioDeskService.markDraftAction(post2.drafts[0].id, 'publish');
+    const c2 = StudioDeskService.getPublishCadence(handle);
+    expect(c2.status).toBe('daily_cap');
+    expect(c2.publishedTodayCount).toBe(2);
+  });
+
+  it('6. 支持小红书科普分流生成，且主帖直放外链/群链触发 X 曝光降权预警 (FLAGGED)', async () => {
+    const xhs = await StudioDeskService.generateDrafts({
+      creatorHandle: handle,
+      hotspotText: 'Token 计费原理与上下文窗口省钱逻辑',
+      goalType: 'xhs_repurpose',
+      count: 1
+    });
+    expect(xhs.drafts[0].mainText).toContain('小红书');
+    expect(xhs.drafts[0].firstComment.length).toBeGreaterThan(0);
+
+    const linkAudit = ComplianceEngineService.auditContent({
+      text: '今天整理了一套 AI 自动化实践复盘，欢迎加入交流群 t.me/+example123 一起讨论！'
+    });
+    expect(linkAudit.status).toBe('FLAGGED');
+    expect(linkAudit.violations.some(v => v.ruleCode === 'X_REACH_EXTERNAL_LINK_DEBOOST')).toBe(true);
   });
 });
