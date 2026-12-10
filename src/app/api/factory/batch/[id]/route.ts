@@ -52,6 +52,9 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const authBlocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (authBlocked) return authBlocked;
+
   try {
     const { id } = await params;
     const body = await req.json();

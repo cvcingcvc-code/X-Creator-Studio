@@ -24,6 +24,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const authBlocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (authBlocked) return authBlocked;
+
   try {
     const body = await req.json();
     const creatorHandle = body.creatorHandle || '@creator';

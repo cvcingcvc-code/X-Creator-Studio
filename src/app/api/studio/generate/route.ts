@@ -4,6 +4,9 @@ import { enforceApiGuard } from '@/lib/security/api-guard';
 import { StudioGoalType } from '@/types';
 
 export async function POST(req: NextRequest) {
+  const authBlocked = enforceApiGuard(req, { passcodeOnly: true });
+  if (authBlocked) return authBlocked;
+
   try {
     const body = await req.json();
     const count = Math.min(Math.max(Number(body.count || 3), 1), 5);

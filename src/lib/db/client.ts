@@ -15,6 +15,12 @@ export function resolveDbPath(): string {
       ? configured
       : path.resolve(process.cwd(), configured);
   }
+  const isServerless = Boolean(
+    process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
+  );
+  if (isServerless) {
+    return '/tmp/x-creator.db';
+  }
   return path.resolve(process.cwd(), './data/x-creator.db');
 }
 
@@ -25,9 +31,12 @@ export function getPersistenceStatus(): {
   warningMessage?: string;
 } {
   const dbPath = resolveDbPath();
-  const isVercel = Boolean(process.env.VERCEL);
+  const isServerless = Boolean(
+    process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
+  );
   const isMemory = dbPath === ':memory:';
-  const isEphemeralWarning = isMemory || (isVercel && !process.env.DATABASE_PATH);
+  const isTmp = dbPath.startsWith('/tmp/');
+  const isEphemeralWarning = isMemory || isTmp || (isServerless && !process.env.DATABASE_PATH);
   return {
     driver: 'sqlite',
     dbPath,
