@@ -17,7 +17,10 @@ import {
   Smartphone,
   Edit3,
   ClipboardCheck,
-  Info
+  Info,
+  Save,
+  RotateCcw,
+  AlertTriangle
 } from 'lucide-react';
 import { StudioGoalType } from '@/types';
 
@@ -91,6 +94,12 @@ export function StudioDeskTab({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedCommentId, setCopiedCommentId] = useState<string | null>(null);
   const [copiedGpt, setCopiedGpt] = useState(false);
+
+  // 草稿在线编辑状态
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editMainText, setEditMainText] = useState('');
+  const [editFirstComment, setEditFirstComment] = useState('');
+  const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
 
   const loadAll = async () => {
     try {
@@ -240,6 +249,57 @@ export function StudioDeskTab({
       return;
     }
     loadAll();
+  };
+
+  const handleUnpublish = async (draftId: string) => {
+    const res = await fetch('/api/studio/drafts', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draftId, action: 'unpublish' })
+    });
+    const data = await res.json();
+    if (!data.success) {
+      alert(data.error || '撤回失败');
+      return;
+    }
+    loadAll();
+  };
+
+  const handleStartEdit = (draft: any) => {
+    setEditingDraftId(draft.id);
+    setEditMainText(draft.mainText || '');
+    setEditFirstComment(draft.firstComment || '');
+  };
+
+  const handleSaveEdit = async (draftId: string) => {
+    if (!editMainText.trim()) {
+      alert('推文正文不能为空');
+      return;
+    }
+    setSavingDraftId(draftId);
+    try {
+      const res = await fetch('/api/studio/drafts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          draftId,
+          action: 'edit',
+          mainText: editMainText,
+          firstComment: editFirstComment
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        setEditingDraftId(null);
+        await loadAll();
+      } else {
+        alert(data.error || '保存失败');
+      }
+    } catch (err: any) {
+      alert(`保存编辑失败：${err.message}`);
+    } finally {
+      setSavingDraftId(null);
+    }
   };
 
   const handleDeleteDraft = async (id: string) => {
@@ -594,28 +654,80 @@ export function StudioDeskTab({
                       </div>
                     </div>
 
-                    {/* Main copy */}
-                    <div className="rounded-xl bg-slate-950 border border-slate-900 p-3.5 text-xs text-slate-100 whitespace-pre-wrap leading-relaxed">
-                      {draft.mainText}
-                    </div>
-
-                    {/* First comment suggestion */}
-                    {draft.firstComment && (
-                      <div className="rounded-xl bg-slate-900/60 border border-slate-800/70 p-2.5 flex items-start justify-between gap-2 text-[11px]">
-                        <div className="text-slate-300">
-                          <span className="text-cyan-400 font-semibold">建议自带首评：</span>
-                          {draft.firstComment}
+                    {/* Main copy (supports inline editing + re-audit) */}
+                    {editingDraftId === draft.id ? (
+                      <div className="space-y-2.5">
+                        <textarea
+                          rows={6}
+                          value={editMainText}
+                          onChange={e => setEditMainText(e.target.value)}
+                          className="w-full rounded-xl border border-cyan-500/50 bg-slate-950 p-3 text-xs text-slate-100 focus:outline-none leading-relaxed"
+                          placeholder="编辑主帖正文..."
+                        />
+                        <input
+                          type="text"
+                          value={editFirstComment}
+                          onChange={e => setEditFirstComment(e.target.value)}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+                          placeholder="编辑自带首评引导语（可选）..."
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingDraftId(null)}
+                            className="rounded-lg px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEdit(draft.id)}
+                            disabled={savingDraftId === draft.id}
+                            className="flex items-center gap-1 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            <span>{savingDraftId === draft.id ? '保存并重审中...' : '保存并重跑查重与合规'}</span>
+                          </button>
                         </div>
-                        <button
-                          onClick={() => handleCopyComment(draft)}
-                          className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-slate-200 hover:text-cyan-300"
-                        >
-                          {copiedCommentId === draft.id ? '已复制' : '复制首评'}
-                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="rounded-xl bg-slate-950 border border-slate-900 p-3.5 text-xs text-slate-100 whitespace-pre-wrap leading-relaxed">
+                          {draft.mainText}
+                        </div>
+
+                        {/* First comment suggestion */}
+                        {draft.firstComment && (
+                          <div className="rounded-xl bg-slate-900/60 border border-slate-800/70 p-2.5 flex items-start justify-between gap-2 text-[11px]">
+                            <div className="text-slate-300">
+                              <span className="text-cyan-400 font-semibold">建议自带首评：</span>
+                              {draft.firstComment}
+                            </div>
+                            <button
+                              onClick={() => handleCopyComment(draft)}
+                              className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-slate-200 hover:text-cyan-300"
+                            >
+                              {copiedCommentId === draft.id ? '已复制' : '复制首评'}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {/* Compliance notes detail */}
+                    {draft.complianceNotes && draft.complianceNotes.length > 0 && (
+                      <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-2.5 text-[11px] text-amber-200 space-y-1">
+                        <div className="font-semibold flex items-center gap-1 text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          <span>合规审核提醒（点击“编辑”修改后将自动重审）：</span>
+                        </div>
+                        {draft.complianceNotes.map((note: string, idx: number) => (
+                          <div key={idx}>• {note}</div>
+                        ))}
                       </div>
                     )}
 
-                    {/* Action bar: One-click Copy + Open X + Mark Published */}
+                    {/* Action bar: One-click Copy + Edit + Open X + Mark Published */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
                       <div className="text-[10px] text-slate-500">
                         来源热点：{draft.hotspotTitle.slice(0, 26)}
@@ -625,6 +737,16 @@ export function StudioDeskTab({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {!isPublished && editingDraftId !== draft.id && (
+                          <button
+                            onClick={() => handleStartEdit(draft)}
+                            className="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs text-slate-300 hover:text-white transition-colors"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>编辑</span>
+                          </button>
+                        )}
+
                         <button
                           onClick={() => handleCopyDraft(draft, false)}
                           className="flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 transition-colors"
@@ -653,10 +775,20 @@ export function StudioDeskTab({
                         )}
 
                         {isPublished ? (
-                          <span className="flex items-center gap-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-400">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>已记录入库</span>
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="flex items-center gap-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-400">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>已记录入库</span>
+                            </span>
+                            <button
+                              onClick={() => handleUnpublish(draft.id)}
+                              className="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs text-slate-300 hover:text-amber-300 transition-colors"
+                              title="撤回到待发文案池"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>撤回</span>
+                            </button>
+                          </div>
                         ) : (
                           <button
                             onClick={() => handleMarkPublished(draft)}

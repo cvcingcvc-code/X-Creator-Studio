@@ -109,4 +109,32 @@ AI 编程工具价格战打响，独立开发者成本降到几乎为零
     expect(audit.isOriginal).toBe(false);
     expect(audit.duplicateScore).toBe(100);
   });
+
+  it('4. 支持在线编辑草稿主帖与首评，并自动重跑合规与原创性复检', async () => {
+    const hs = StudioDeskService.importHotspots(handle, '测试热点：独立工具如何打磨核心交互体验', '同事').imported[0];
+    const { drafts } = await StudioDeskService.generateDrafts({
+      creatorHandle: handle,
+      hotspotId: hs.id,
+      goalType: 'exposure',
+      count: 1
+    });
+
+    const draft = drafts[0];
+
+    // 编辑为含手机号的高危内容，应自动重审为 BLOCKED
+    const blocked = await StudioDeskService.updateDraft(draft.id, {
+      mainText: '欢迎联系我个人手机号 13800138000 获取内部资料！',
+      firstComment: '评论区留言'
+    });
+    expect(blocked?.complianceStatus).toBe('BLOCKED');
+    expect(blocked?.complianceNotes.length).toBeGreaterThan(0);
+
+    // 修改回安全原创正文后，应恢复 PASS 并保留新首评
+    const recovered = await StudioDeskService.updateDraft(draft.id, {
+      mainText: '今天把独立工具的编辑重审流程跑通了，发现减少一次页面跳转能显著提高日更效率。你在写推文时最卡的环节是哪一步？',
+      firstComment: '我自己最容易卡在开头第一句，大家一般怎么起头？'
+    });
+    expect(recovered?.complianceStatus).toBe('PASS');
+    expect(recovered?.firstComment).toContain('开头第一句');
+  });
 });

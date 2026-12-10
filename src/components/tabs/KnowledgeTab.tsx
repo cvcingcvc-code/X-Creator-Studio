@@ -134,11 +134,29 @@ export function KnowledgeTab({ creatorHandle, onRefreshStats }: KnowledgeTabProp
     }
   };
 
-  const handleExport = (format: 'json' | 'csv') => {
-    window.open(
-      `/api/knowledge/export?handle=${encodeURIComponent(creatorHandle)}&format=${format}`,
-      '_blank'
-    );
+  const handleExport = async (format: 'json' | 'csv') => {
+    try {
+      const res = await fetch(
+        `/api/knowledge/export?handle=${encodeURIComponent(creatorHandle)}&format=${format}`
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        alert(`导出失败：${errData.error || `HTTP ${res.status}`}`);
+        return;
+      }
+      const blob = await res.blob();
+      const safeHandle = creatorHandle.replace(/[^a-zA-Z0-9_-]/g, '') || 'backup';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `knowledge-${safeHandle}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      alert(`导出异常：${err.message}`);
+    }
   };
 
   const filteredPosts = posts.filter(p => {

@@ -639,27 +639,87 @@ export class StudioDeskService {
     }
 
     const updated = db.prepare('SELECT * FROM studio_drafts WHERE id = ?').get(draftId) as any;
+    return this.mapDraftRow(updated);
+  }
+
+  /**
+   * 在线编辑草稿主帖或首评，并自动重跑原创性查重与合规审核
+   */
+  public static async updateDraft(
+    draftId: string,
+    patch: { mainText?: string; firstComment?: string }
+  ): Promise<StudioDraft | null> {
+    const db = getDb();
+    const row = db.prepare('SELECT * FROM studio_drafts WHERE id = ?').get(draftId) as any;
+    if (!row) return null;
+
+    const nextMainText =
+      patch.mainText !== undefined ? patch.mainText.trim() : String(row.main_text || '');
+    const nextFirstComment =
+      patch.firstComment !== undefined ? patch.firstComment.trim() : String(row.first_comment || '');
+
+    if (!nextMainText) {
+      throw new Error('推文正文不能为空');
+    }
+
+    const orig = await OriginalityService.auditContent({
+      creatorHandle: row.creator_handle,
+      text: nextMainText
+    });
+    const comp = ComplianceEngineService.auditContent({
+      text: nextMainText,
+      creatorHandle: row.creator_handle
+    });
+
+    const originalityScore = 100 - orig.duplicateScore;
+    const originalityStatus = orig.isOriginal ? 'passed' : 'flagged';
+    const complianceNotes = comp.violations.map(v => `${v.ruleName}: ${v.explanation}`);
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      UPDATE studio_drafts
+      SET main_text = ?, first_comment = ?,
+          originality_score = ?, originality_status = ?,
+          compliance_status = ?, compliance_notes = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      nextMainText,
+      nextFirstComment,
+      originalityScore,
+      originalityStatus,
+      comp.status,
+      JSON.stringify(complianceNotes),
+      now,
+      draftId
+    );
+
+    const updated = db.prepare('SELECT * FROM studio_drafts WHERE id = ?').get(draftId) as any;
+    return this.mapDraftRow(updated);
+  }
+
+  private static mapDraftRow(row: any): StudioDraft {
     return {
-      id: updated.id,
-      creatorHandle: updated.creator_handle,
-      hotspotId: updated.hotspot_id || undefined,
-      hotspotTitle: updated.hotspot_title,
-      goalType: updated.goal_type,
-      goalDetail: updated.goal_detail,
-      angle: updated.angle,
-      mainText: updated.main_text,
-      firstComment: updated.first_comment,
-      originalityScore: updated.originality_score,
-      originalityStatus: updated.originality_status,
-      complianceStatus: updated.compliance_status,
-      complianceNotes: JSON.parse(updated.compliance_notes || '[]'),
-      modelUsed: updated.model_used,
-      status: updated.status,
-      copiedAt: updated.copied_at || undefined,
-      publishedAt: updated.published_at || undefined,
-      publishedUrl: updated.published_url || undefined,
-      createdAt: updated.created_at,
-      updatedAt: updated.updated_at
+      id: row.id,
+      creatorHandle: row.creator_handle,
+      hotspotId: row.hotspot_id || undefined,
+      hotspotTitle: row.hotspot_title,
+      goalType: row.goal_type,
+      goalDetail: row.goal_detail,
+      angle: row.angle,
+      mainText: row.main_text,
+      firstComment: row.first_comment,
+      originalityScore: row.originality_score,
+      originalityStatus: row.originality_status,
+      complianceStatus: row.compliance_status,
+      complianceNotes: JSON.parse(row.compliance_notes || '[]'),
+      modelUsed: row.model_used,
+      status: row.status,
+      copiedAt: row.copied_at || undefined,
+      publishedAt: row.published_at || undefined,
+      publishedUrl: row.published_url || undefined,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
     };
   }
 

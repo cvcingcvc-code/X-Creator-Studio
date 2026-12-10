@@ -14,7 +14,10 @@ if not exist ".env.local" (
   copy .env.example .env.local >nul
 )
 
-if not exist ".next" (
+if /I "%~1"=="--rebuild" (
+  echo [强制重建] 正在重新构建本地生产环境，请稍候...
+  call npm run build
+) else if not exist ".next" (
   echo [首次启动] 正在构建本地生产环境，请稍候...
   call npm run build
 )

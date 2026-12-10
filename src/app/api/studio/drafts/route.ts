@@ -23,13 +23,20 @@ export async function PATCH(req: NextRequest) {
   try {
     const body = await req.json();
     const draftId = String(body.draftId || '').trim();
-    const action = body.action as 'copy' | 'publish' | 'unpublish';
+    const action = body.action as 'copy' | 'publish' | 'unpublish' | 'edit';
 
-    if (!draftId || !['copy', 'publish', 'unpublish'].includes(action)) {
+    if (!draftId || !['copy', 'publish', 'unpublish', 'edit'].includes(action)) {
       return NextResponse.json({ error: '缺少有效 draftId 或 action' }, { status: 400 });
     }
 
-    const updated = StudioDeskService.markDraftAction(draftId, action, body.publishedUrl);
+    const updated =
+      action === 'edit'
+        ? await StudioDeskService.updateDraft(draftId, {
+            mainText: body.mainText,
+            firstComment: body.firstComment
+          })
+        : StudioDeskService.markDraftAction(draftId, action, body.publishedUrl);
+
     if (!updated) {
       return NextResponse.json({ error: '未找到该文案记录' }, { status: 404 });
     }

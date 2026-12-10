@@ -11,7 +11,8 @@ import {
   Database,
   Radio,
   UserCheck,
-  Check
+  Check,
+  Lock
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -20,6 +21,8 @@ interface NavbarProps {
   creatorHandle: string;
   onChangeHandle: (handle: string) => void;
   totalPosts: number;
+  hasPasscode?: boolean;
+  onOpenPasscodeModal?: () => void;
 }
 
 export function Navbar({
@@ -27,7 +30,9 @@ export function Navbar({
   onSelectTab,
   creatorHandle,
   onChangeHandle,
-  totalPosts
+  totalPosts,
+  hasPasscode,
+  onOpenPasscodeModal
 }: NavbarProps) {
   const [editingHandle, setEditingHandle] = useState(false);
   const [draftHandle, setDraftHandle] = useState(creatorHandle);
@@ -138,7 +143,7 @@ export function Navbar({
         </nav>
 
         {/* Engine status indicators */}
-        <div className="hidden lg:flex items-center gap-3 text-xs text-slate-400">
+        <div className="hidden lg:flex items-center gap-2 text-xs text-slate-400">
           <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1">
             <Database className="h-3.5 w-3.5 text-blue-400" />
             <span>本地安全存储</span>
@@ -147,6 +152,21 @@ export function Navbar({
             <Radio className="h-3.5 w-3.5 text-emerald-400" />
             <span>真实网络</span>
           </div>
+          {onOpenPasscodeModal && (
+            <button
+              type="button"
+              onClick={onOpenPasscodeModal}
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 transition-colors ${
+                hasPasscode
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                  : 'border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200'
+              }`}
+              title="配置公网访问口令（仅公网部署启用 STUDIO_ACCESS_PASSCODE 时需要）"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              <span>{hasPasscode ? '已解锁' : '口令'}</span>
+            </button>
+          )}
         </div>
       </div>
     </header>
