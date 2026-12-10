@@ -159,4 +159,27 @@ CREATE TABLE IF NOT EXISTS studio_drafts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_studio_drafts_creator ON studio_drafts(creator_handle, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS daily_growth_logs (
+  id TEXT PRIMARY KEY,
+  creator_handle TEXT NOT NULL,
+  log_date TEXT NOT NULL,
+  main_posts_done INTEGER NOT NULL DEFAULT 0,
+  value_replies_done INTEGER NOT NULL DEFAULT 0,
+  xhs_repurposed_done INTEGER NOT NULL DEFAULT 0,
+  unfollowed_count INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  UNIQUE(creator_handle, log_date)
+);
+
+CREATE TABLE IF NOT EXISTS reply_targets (
+  id TEXT PRIMARY KEY,
+  creator_handle TEXT NOT NULL,
+  target_handle TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(creator_handle, target_handle)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reply_targets_creator ON reply_targets(creator_handle, created_at DESC);
 `;

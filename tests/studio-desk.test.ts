@@ -3,6 +3,7 @@ import { StudioDeskService } from '../src/lib/studio/studio-desk.service';
 import { KnowledgeImporterService } from '../src/lib/knowledge/knowledge-importer.service';
 import { OriginalityService } from '../src/lib/originality/originality.service';
 import { ComplianceEngineService } from '../src/lib/compliance/compliance-engine.service';
+import { GrowthPlaybookService } from '../src/lib/studio/growth-playbook.service';
 import { getDb } from '../src/lib/db/client';
 
 describe('今日创作台（热点一键导入 -> 目标生成 -> 复制与发布防重闭环）', () => {
@@ -13,6 +14,8 @@ describe('今日创作台（热点一键导入 -> 目标生成 -> 复制与发�
     db.prepare('DELETE FROM studio_drafts WHERE creator_handle = ?').run(handle);
     db.prepare('DELETE FROM hotspot_inbox WHERE creator_handle = ?').run(handle);
     db.prepare('DELETE FROM knowledge_posts WHERE creator_handle = ?').run(handle);
+    db.prepare('DELETE FROM daily_growth_logs WHERE creator_handle = ?').run(handle);
+    db.prepare('DELETE FROM reply_targets WHERE creator_handle = ?').run(handle);
     db.prepare('DELETE FROM creators WHERE handle = ?').run(handle);
   });
 
@@ -194,5 +197,40 @@ AI 编程工具价格战打响，独立开发者成本降到几乎为零
     });
     expect(linkAudit.status).toBe('FLAGGED');
     expect(linkAudit.violations.some(v => v.ruleCode === 'X_REACH_EXTERNAL_LINK_DEBOOST')).toBe(true);
+  });
+
+  it('7. 每日增长作战打卡（含洗粉安全上限预警）与大 V 抢评雷达名单管理', () => {
+    const g1 = GrowthPlaybookService.adjustDailyMetric(handle, 'valueReplies', 3);
+    expect(g1.valueReplies.done).toBe(3);
+
+    const g2 = GrowthPlaybookService.adjustDailyMetric(handle, 'unfollowed', 45);
+    expect(g2.unfollowed.done).toBe(45);
+    expect(g2.unfollowed.warning).toContain('45');
+
+    // 支持直接粘贴 X 主页链接提取 handle
+    const target = GrowthPlaybookService.addReplyTarget(
+      handle,
+      'https://x.com/levelsio?s=21',
+      '独立开发大 V'
+    );
+    expect(target.targetHandle).toBe('@levelsio');
+    expect(target.profileUrl).toBe('https://x.com/levelsio');
+    expect(GrowthPlaybookService.listReplyTargets(handle).length).toBe(1);
+
+    expect(GrowthPlaybookService.removeReplyTarget(target.id)).toBe(true);
+    expect(GrowthPlaybookService.listReplyTargets(handle).length).toBe(0);
+  });
+
+  it('8. X 曝光体检仪精准拦截短水评与主帖外链降权', () => {
+    const shortReply = GrowthPlaybookService.evaluateDraftReachHealth('说得太对了，果断关注一手！', 'reply_value');
+    expect(shortReply.level).toBe('warn');
+    expect(shortReply.hints.some(h => h.includes('水评'))).toBe(true);
+
+    const linkPost = GrowthPlaybookService.evaluateDraftReachHealth(
+      '今天分享一个 AI 工作流复盘，完整链接看 https://example.com 欢迎讨论？',
+      'exposure'
+    );
+    expect(linkPost.level).toBe('warn');
+    expect(linkPost.hints.some(h => h.includes('外链'))).toBe(true);
   });
 });

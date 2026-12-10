@@ -23,7 +23,10 @@ import {
   AlertTriangle,
   Clock,
   MessageSquarePlus,
-  BookMarked
+  BookMarked,
+  ExternalLink,
+  UserPlus,
+  Users
 } from 'lucide-react';
 import { StudioGoalType } from '@/types';
 
@@ -70,12 +73,44 @@ async function copyTextSafely(text: string): Promise<boolean> {
   }
 }
 
+function evaluateReachHints(text: string, goalType: StudioGoalType): string[] {
+  const clean = (text || '').trim();
+  const hints: string[] = [];
+  if (goalType === 'reply_value') {
+    if (clean.length < 35) {
+      hints.push(`仅 ${clean.length} 字，偏短易成水评，建议扩写至 45–95 字并补充实战细节`);
+    }
+    if (!/[？?]/.test(clean) && !/(踩坑|数据|测试|成本|对比|实战|实测)/.test(clean)) {
+      hints.push('建议补充 1 个实战细节或结尾轻提问，更容易吸引主页点击');
+    }
+    return hints;
+  }
+  if (goalType !== 'xhs_repurpose') {
+    if (/(?:https?:\/\/|t\.me\/)/i.test(clean)) {
+      hints.push('主帖含外链会触发 X 算法降权，建议移至评论区首评');
+    }
+    const tags = clean.match(/#[\w\u4e00-\u9fa5]+/g) || [];
+    if (tags.length > 2) {
+      hints.push(`包含 ${tags.length} 个 #标签，建议精简至 0–2 个`);
+    }
+    if (!/[？?]/.test(clean)) {
+      hints.push('结尾缺少互动问句，建议加一句开放提问“递话筒”拉高回复率');
+    }
+  }
+  return hints;
+}
+
 export function StudioDeskTab({
   creatorHandle,
   onGoToKnowledge,
   onRefreshStats
 }: StudioDeskTabProps) {
   const [summary, setSummary] = useState<any>(null);
+  const [dailyGrowth, setDailyGrowth] = useState<any>(null);
+  const [replyTargets, setReplyTargets] = useState<any[]>([]);
+  const [newTargetHandle, setNewTargetHandle] = useState('');
+  const [newTargetNote, setNewTargetNote] = useState('');
+  const [addingTarget, setAddingTarget] = useState(false);
   const [hotspots, setHotspots] = useState<any[]>([]);
   const [drafts, setDrafts] = useState<any[]>([]);
   const [draftView, setDraftView] = useState<'ready' | 'published'>('ready');
@@ -108,19 +143,108 @@ export function StudioDeskTab({
 
   const loadAll = async () => {
     try {
-      const [hsRes, drRes] = await Promise.all([
+      const [hsRes, drRes, grRes] = await Promise.all([
         fetch(`/api/studio/hotspots?handle=${encodeURIComponent(creatorHandle)}`),
-        fetch(`/api/studio/drafts?handle=${encodeURIComponent(creatorHandle)}`)
+        fetch(`/api/studio/drafts?handle=${encodeURIComponent(creatorHandle)}`),
+        fetch(`/api/studio/growth?handle=${encodeURIComponent(creatorHandle)}`)
       ]);
       const hsData = await hsRes.json();
       const drData = await drRes.json();
+      const grData = await grRes.json();
 
       setHotspots(hsData.hotspots || []);
       setDrafts(drData.drafts || []);
       setSummary(drData.summary || hsData.summary || null);
+      if (grData.daily) setDailyGrowth(grData.daily);
+      if (grData.targets) setReplyTargets(grData.targets);
       if (onRefreshStats) onRefreshStats();
     } catch (err) {
       console.error('加载创作台失败:', err);
+    }
+  };
+
+  const handleCheckin = async (
+    metric: 'mainPosts' | 'valueReplies' | 'xhsRepurposed' | 'unfollowed',
+    delta: number
+  ) => {
+    try {
+      const res = await fetch('/api/studio/growth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ creatorHandle, action: 'checkin', metric, delta })
+      });
+      const data = await res.json();
+      if (data.success && data.daily) {
+        setDailyGrowth(data.daily);
+      }
+    } catch {}
+  };
+
+  const handleAddReplyTarget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTargetHandle.trim()) return;
+    setAddingTarget(true);
+    try {
+      const res = await fetch('/api/studio/growth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          creatorHandle,
+          action: 'add_target',
+          targetHandle: newTargetHandle.trim(),
+          note: newTargetNote.trim()
+        })
+      });
+      const data = await res.json();
+      if (data.success && data.targets) {
+        setReplyTargets(data.targets);
+        setNewTargetHandle('');
+        setNewTargetNote('');
+      } else {
+        alert(data.error || '添加失败');
+      }
+    } catch (err: any) {
+      alert(`添加失败：${err.message}`);
+    } finally {
+      setAddingTarget(false);
+    }
+  };
+
+  const handleDeleteReplyTarget = async (id: string) => {
+    await fetch(`/api/studio/growth?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    loadAll();
+  };
+
+  const handleCopyPromptDirectly = async () => {
+    const selected = hotspots.find(h => h.id === selectedHotspotId);
+    const useText = quickIdeaText.trim() || selected?.content || '';
+    if (!useText) {
+      alert('请先在上方选中一条热点，或在输入框粘贴大 V 原帖/想法后再复制专属 Prompt');
+      return;
+    }
+    try {
+      const res = await fetch('/api/studio/prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          creatorHandle,
+          hotspotTitle: quickIdeaText.trim() ? undefined : selected?.title,
+          hotspotText: useText,
+          goalType,
+          goalDetail: goalDetail.trim()
+        })
+      });
+      const data = await res.json();
+      if (data.success && data.prompt) {
+        setGptPrompt(data.prompt);
+        await copyTextSafely(data.prompt);
+        setCopiedGpt(true);
+        setTimeout(() => setCopiedGpt(false), 2000);
+      } else {
+        alert(data.error || '生成专属 Prompt 失败');
+      }
+    } catch (err: any) {
+      alert(`请求失败：${err.message}`);
     }
   };
 
@@ -432,6 +556,126 @@ export function StudioDeskTab({
         </div>
       )}
 
+      {/* Daily Growth Action Playbook (4 KPI Check-in Cards) */}
+      {dailyGrowth && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">今日高质量 X 主帖</span>
+              <span className="font-mono font-bold text-cyan-300">
+                {dailyGrowth.mainPosts.done} / {dailyGrowth.mainPosts.target}
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  dailyGrowth.mainPosts.done > dailyGrowth.mainPosts.target ? 'bg-rose-500' : 'bg-cyan-500'
+                }`}
+                style={{
+                  width: `${Math.min(100, (dailyGrowth.mainPosts.done / dailyGrowth.mainPosts.target) * 100)}%`
+                }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-500">每天 1–2 条实战/锐评，严禁刷屏</div>
+          </div>
+
+          <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">大 V 价值热评</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono font-bold text-emerald-400">
+                  {dailyGrowth.valueReplies.done} / {dailyGrowth.valueReplies.target}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCheckin('valueReplies', 1)}
+                  className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/25"
+                  title="完成 1 条高价值大 V 热评"
+                >
+                  +1
+                </button>
+              </div>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 rounded-full"
+                style={{
+                  width: `${Math.min(100, (dailyGrowth.valueReplies.done / dailyGrowth.valueReplies.target) * 100)}%`
+                }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-500">蓝标最强公域杠杆，每条 45–95 字</div>
+          </div>
+
+          <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">小红书科普分流</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono font-bold text-blue-300">
+                  {dailyGrowth.xhsRepurposed.done} / {dailyGrowth.xhsRepurposed.target}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCheckin('xhsRepurposed', 1)}
+                  className="rounded bg-blue-500/15 border border-blue-500/30 px-1.5 py-0.5 text-[10px] text-blue-300 hover:bg-blue-500/25"
+                >
+                  +1
+                </button>
+              </div>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-blue-500 rounded-full"
+                style={{
+                  width: `${Math.min(100, (dailyGrowth.xhsRepurposed.done / dailyGrowth.xhsRepurposed.target) * 100)}%`
+                }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-500">把硬核科普图沉淀到小红书收藏流</div>
+          </div>
+
+          <div
+            className={`frost-card rounded-2xl p-3 border space-y-2 ${
+              dailyGrowth.unfollowed.warning ? 'border-rose-500/40 bg-rose-950/15' : 'border-slate-800'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">温和洗粉取关</span>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`font-mono font-bold ${
+                    dailyGrowth.unfollowed.warning ? 'text-rose-400' : 'text-amber-300'
+                  }`}
+                >
+                  {dailyGrowth.unfollowed.done} / {dailyGrowth.unfollowed.target}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCheckin('unfollowed', 5)}
+                  disabled={dailyGrowth.unfollowed.done >= dailyGrowth.unfollowed.safeMax}
+                  className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
+                >
+                  +5
+                </button>
+              </div>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  dailyGrowth.unfollowed.warning ? 'bg-rose-500' : 'bg-amber-500'
+                }`}
+                style={{
+                  width: `${Math.min(100, (dailyGrowth.unfollowed.done / dailyGrowth.unfollowed.target) * 100)}%`
+                }}
+              />
+            </div>
+            <div className={`text-[10px] ${dailyGrowth.unfollowed.warning ? 'text-rose-300 font-semibold' : 'text-slate-500'}`}>
+              {dailyGrowth.unfollowed.warning || '每日温和清理 30 个无效互关（上限 45）'}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main 2-column workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN (5 cols): Import Hotspots + Pick Goal + Generate */}
@@ -601,19 +845,100 @@ export function StudioDeskTab({
               <span>{generating ? '正在结合历史风格与防重规则创作...' : '生成 3 版待发文案'}</span>
             </button>
 
-            {gptPrompt && (
+            <button
+              type="button"
+              onClick={handleCopyPromptDirectly}
+              className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/70 py-2 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300 transition-colors"
+            >
+              {copiedGpt ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>
+                {copiedGpt
+                  ? '已复制专属 Prompt！直接粘贴到 ChatGPT / Grok 即可出稿'
+                  : '免 Key 一键复制专属 Prompt（去 GPT / Grok 出稿）'}
+              </span>
+            </button>
+          </div>
+
+          {/* 3. 大 V 抢评雷达名单（每天 10 条高价值热评直达入口） */}
+          <div className="frost-card rounded-2xl p-4 border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                <Users className="h-4 w-4 text-emerald-400" />
+                <span>③ 大 V 抢评雷达名单（蓝标借势曝光）</span>
+              </h3>
+              <span className="text-[10px] text-slate-500 font-mono">{replyTargets.length} 个账号</span>
+            </div>
+
+            <form onSubmit={handleAddReplyTarget} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newTargetHandle}
+                onChange={e => setNewTargetHandle(e.target.value)}
+                placeholder="@大V账号 或粘贴主页链接"
+                className="w-40 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newTargetNote}
+                onChange={e => setNewTargetNote(e.target.value)}
+                placeholder="领域备注"
+                className="w-24 rounded-xl border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+              />
               <button
-                type="button"
-                onClick={async () => {
-                  await copyTextSafely(gptPrompt);
-                  setCopiedGpt(true);
-                  setTimeout(() => setCopiedGpt(false), 2000);
-                }}
-                className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/70 py-2 text-[11px] text-slate-300 hover:text-cyan-300 transition-colors"
+                type="submit"
+                disabled={addingTarget || !newTargetHandle.trim()}
+                className="flex items-center gap-1 rounded-xl bg-slate-800 border border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-40"
               >
-                {copiedGpt ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedGpt ? '已复制！直接粘贴到 ChatGPT 即可' : '复制风格提示词（去 GPT 精修）'}</span>
+                <UserPlus className="h-3.5 w-3.5 text-emerald-400" />
+                <span>加入</span>
               </button>
+            </form>
+
+            {replyTargets.length === 0 ? (
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                把你常关注的 10–15 个 AI / 独立开发大 V 加进来，每天顺着列表点开看 30 分钟内新帖，切「大 V 价值热评」模式抢前排评论。
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {replyTargets.map(t => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-900/50 px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="font-mono text-cyan-300 font-semibold truncate">{t.targetHandle}</span>
+                      {t.note && <span className="text-[10px] text-slate-400 truncate">{t.note}</span>}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={t.profileUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200 hover:text-cyan-300"
+                        title="去 X 查看最新帖"
+                      >
+                        <span>看新帖</span>
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setGoalType('reply_value')}
+                        className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        写热评
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteReplyTarget(t.id)}
+                        className="text-slate-500 hover:text-rose-400"
+                        title="移除"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </div>
@@ -787,6 +1112,20 @@ export function StudioDeskTab({
                         )}
                       </>
                     )}
+
+                    {/* X Reach Health Hints (实时曝光体检建议) */}
+                    {(() => {
+                      const reachHints = evaluateReachHints(draft.mainText, draft.goalType);
+                      if (reachHints.length === 0 || isPublished) return null;
+                      return (
+                        <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5 text-[11px] text-cyan-200/90 space-y-1">
+                          <div className="font-semibold text-cyan-300">X 曝光体检建议：</div>
+                          {reachHints.map((hint, idx) => (
+                            <div key={idx}>• {hint}</div>
+                          ))}
+                        </div>
+                      );
+                    })()}
 
                     {/* Compliance notes detail */}
                     {draft.complianceNotes && draft.complianceNotes.length > 0 && (
