@@ -258,6 +258,20 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
           </div>
         </div>
 
+        {/* Hook Analysis Box */}
+        <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 text-xs space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-md bg-amber-500/20 px-2 py-0.5 font-semibold text-amber-300">
+              开头钩子 · {post.hookAnalysis.hookType}
+            </span>
+            <span className="font-medium text-amber-100">“{post.hookAnalysis.hookLine}”</span>
+          </div>
+          <div className="text-slate-400 leading-relaxed">
+            <strong className="text-slate-300">为什么让人想点进来：</strong>
+            {post.hookAnalysis.whyItWorks}
+          </div>
+        </div>
+
         {/* Body Grid: Text + Image */}
         <div className={`mt-4 grid gap-5 ${post.imageUrl ? 'lg:grid-cols-12' : ''}`}>
           {/* Copywriting Column */}
