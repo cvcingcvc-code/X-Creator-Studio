@@ -38,6 +38,7 @@ export function Navbar({
   const [draftHandle, setDraftHandle] = useState(creatorHandle);
 
   const tabs = [
+    { id: 'pack', label: '今日发布包', icon: Sparkles, badge: '5+2篇' },
     { id: 'desk', label: '今日创作台', icon: Sparkles },
     { id: 'knowledge', label: '风格与知识库', icon: BookOpen, badge: `${totalPosts} 篇` },
     { id: 'originality', label: '原创性检测', icon: Sparkles },

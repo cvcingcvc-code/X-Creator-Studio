@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Lock } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
 import { SnowParticles } from '@/components/SnowParticles';
+import { PublishPackTab } from '@/components/tabs/PublishPackTab';
 import { StudioDeskTab } from '@/components/tabs/StudioDeskTab';
 import { KnowledgeTab } from '@/components/tabs/KnowledgeTab';
 import { OriginalityTab } from '@/components/tabs/OriginalityTab';
@@ -20,8 +21,8 @@ import {
 const HANDLE_STORAGE_KEY = 'x_creator_studio_active_handle';
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState('desk');
-  const [creatorHandle, setCreatorHandle] = useState('@creator');
+  const [activeTab, setActiveTab] = useState('pack');
+  const [creatorHandle, setCreatorHandle] = useState('@kiYuanly');
   const [totalPosts, setTotalPosts] = useState(0);
   const [factoryTopic, setFactoryTopic] = useState('');
   const [showPasscodeModal, setShowPasscodeModal] = useState(false);
@@ -105,6 +106,8 @@ export default function Home() {
 
       {/* Main Content Workspace */}
       <main key={authVersion} className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {activeTab === 'pack' && <PublishPackTab creatorHandle={creatorHandle} />}
+
         {activeTab === 'desk' && (
           <StudioDeskTab
             creatorHandle={creatorHandle}

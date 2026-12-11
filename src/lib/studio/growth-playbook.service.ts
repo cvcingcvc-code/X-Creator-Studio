@@ -1,8 +1,69 @@
 import { getDb } from '@/lib/db/client';
 import { StudioGoalType } from '@/types';
 
+export type OperationModeType = 'steady' | 'sprint' | 'custom';
+
+export interface OperationModeConfig {
+  creatorHandle: string;
+  mode: OperationModeType;
+  label: string;
+  mainPostTarget: number;
+  interactionTarget: number;
+  cooldownHours: number;
+  experimentStartDate: string;
+  experimentDays: number;
+  experimentCurrentDay: number;
+  updatedAt: string;
+}
+
+export interface DailyMetricsLog {
+  id: string;
+  creatorHandle: string;
+  logDate: string;
+  publishedCount: number | null;
+  totalImpressions: number | null;
+  verifiedImpressions: number | null;
+  likes: number | null;
+  bookmarks: number | null;
+  replies: number | null;
+  reposts: number | null;
+  newFollowers: number | null;
+  unfollowed: number | null;
+  profileVisits: number | null;
+  dmInquiries: number | null;
+  potentialClients: number | null;
+  productionMinutes: number | null;
+  bestContentType: string;
+  notes: string;
+  updatedAt: string;
+}
+
+export interface ReviewPeriodSummary {
+  days: number;
+  recordedDays: number;
+  totalPublished: number | null;
+  totalImpressions: number | null;
+  verifiedImpressions: number | null;
+  totalEngagements: number | null;
+  netFollowers: number | null;
+  totalProfileVisits: number | null;
+  totalDmInquiries: number | null;
+  totalPotentialClients: number | null;
+  avgProductionMinutes: number | null;
+  topContentType: string | null;
+}
+
+export const OPERATION_MODE_PRESETS: Record<
+  Exclude<OperationModeType, 'custom'>,
+  { label: string; mainPostTarget: number; interactionTarget: number; cooldownHours: number }
+> = {
+  steady: { label: '稳健模式', mainPostTarget: 2, interactionTarget: 10, cooldownHours: 6 },
+  sprint: { label: '冲刺模式', mainPostTarget: 5, interactionTarget: 30, cooldownHours: 2 }
+};
+
 export interface DailyGrowthSnapshot {
   date: string;
+  mode: OperationModeType;
   mainPosts: { done: number; target: number };
   valueReplies: { done: number; target: number };
   xhsRepurposed: { done: number; target: number };
@@ -90,16 +151,18 @@ export class GrowthPlaybookService {
 
     const unfollowedDone = Number(row.unfollowed_count || 0);
     const unfollowSafeMax = 45;
+    const modeConfig = this.getOperationMode(creatorHandle);
 
     return {
       date: today,
+      mode: modeConfig.mode,
       mainPosts: {
         done: Math.max(Number(row.main_posts_done || 0), Number(draftMainPosts || 0)),
-        target: 2
+        target: modeConfig.mainPostTarget
       },
       valueReplies: {
         done: Math.max(Number(row.value_replies_done || 0), Number(draftReplies || 0)),
-        target: 10
+        target: modeConfig.interactionTarget
       },
       xhsRepurposed: {
         done: Math.max(Number(row.xhs_repurposed_done || 0), Number(draftXhs || 0)),
@@ -114,6 +177,348 @@ export class GrowthPlaybookService {
             ? '今日取关已达安全上限（45 人），请明天再继续，避免触发 X 账号风控！'
             : undefined
       }
+    };
+  }
+
+  private static computeExperimentDay(startDate: string, totalDays: number): number {
+    const startMs = Date.parse(`${startDate}T00:00:00Z`);
+    const todayMs = Date.parse(`${this.getTodayDateStr()}T00:00:00Z`);
+    if (Number.isNaN(startMs) || Number.isNaN(todayMs)) return 1;
+    const diffDays = Math.floor((todayMs - startMs) / 86_400_000) + 1;
+    return Math.min(Math.max(diffDays, 1), Math.max(totalDays, 1));
+  }
+
+  /**
+   * 获取当前账号的运营档位配置（默认启用冲刺模式，连续实验 14 天）
+   */
+  public static getOperationMode(creatorHandle: string): OperationModeConfig {
+    const db = getDb();
+    const today = this.getTodayDateStr();
+    const existing = db
+      .prepare('SELECT * FROM operation_mode_settings WHERE creator_handle = ?')
+      .get(creatorHandle) as any;
+
+    if (!existing) {
+      const now = new Date().toISOString();
+      const preset = OPERATION_MODE_PRESETS.sprint;
+      db.prepare(`
+        INSERT INTO operation_mode_settings (
+          creator_handle, mode, main_post_target, interaction_target,
+          cooldown_hours, experiment_start_date, experiment_days, updated_at
+        ) VALUES (?, 'sprint', ?, ?, ?, ?, 14, ?)
+      `).run(
+        creatorHandle,
+        preset.mainPostTarget,
+        preset.interactionTarget,
+        preset.cooldownHours,
+        today,
+        now
+      );
+
+      return {
+        creatorHandle,
+        mode: 'sprint',
+        label: preset.label,
+        mainPostTarget: preset.mainPostTarget,
+        interactionTarget: preset.interactionTarget,
+        cooldownHours: preset.cooldownHours,
+        experimentStartDate: today,
+        experimentDays: 14,
+        experimentCurrentDay: 1,
+        updatedAt: now
+      };
+    }
+
+    const mode = (['steady', 'sprint', 'custom'].includes(existing.mode)
+      ? existing.mode
+      : 'sprint') as OperationModeType;
+    const label =
+      mode === 'custom' ? '自定义模式' : OPERATION_MODE_PRESETS[mode].label;
+    const experimentDays = Math.max(1, Number(existing.experiment_days || 14));
+    const experimentStartDate = String(existing.experiment_start_date || today);
+
+    return {
+      creatorHandle,
+      mode,
+      label,
+      mainPostTarget: Math.max(1, Number(existing.main_post_target || 5)),
+      interactionTarget: Math.max(0, Number(existing.interaction_target ?? 30)),
+      cooldownHours: Math.max(0.5, Number(existing.cooldown_hours || 2)),
+      experimentStartDate,
+      experimentDays,
+      experimentCurrentDay: this.computeExperimentDay(experimentStartDate, experimentDays),
+      updatedAt: String(existing.updated_at || new Date().toISOString())
+    };
+  }
+
+  /**
+   * 切换或自定义运营档位（稳健 / 冲刺 / 自定义）
+   */
+  public static saveOperationMode(
+    creatorHandle: string,
+    input: {
+      mode: OperationModeType;
+      mainPostTarget?: number;
+      interactionTarget?: number;
+      cooldownHours?: number;
+      experimentStartDate?: string;
+      experimentDays?: number;
+    }
+  ): OperationModeConfig {
+    const db = getDb();
+    const current = this.getOperationMode(creatorHandle);
+    const mode = (['steady', 'sprint', 'custom'].includes(input.mode)
+      ? input.mode
+      : 'sprint') as OperationModeType;
+
+    let mainPostTarget: number;
+    let interactionTarget: number;
+    let cooldownHours: number;
+
+    if (mode === 'custom') {
+      mainPostTarget = Math.min(Math.max(Math.trunc(Number(input.mainPostTarget ?? current.mainPostTarget)), 1), 20);
+      interactionTarget = Math.min(Math.max(Math.trunc(Number(input.interactionTarget ?? current.interactionTarget)), 0), 100);
+      cooldownHours = Math.min(Math.max(Number(input.cooldownHours ?? current.cooldownHours), 0.5), 24);
+    } else {
+      const preset = OPERATION_MODE_PRESETS[mode];
+      mainPostTarget = preset.mainPostTarget;
+      interactionTarget = preset.interactionTarget;
+      cooldownHours = preset.cooldownHours;
+    }
+
+    const experimentStartDate =
+      input.experimentStartDate && /^\d{4}-\d{2}-\d{2}$/.test(input.experimentStartDate)
+        ? input.experimentStartDate
+        : current.experimentStartDate;
+    const experimentDays = Math.min(
+      Math.max(Math.trunc(Number(input.experimentDays ?? current.experimentDays ?? 14)), 1),
+      90
+    );
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO operation_mode_settings (
+        creator_handle, mode, main_post_target, interaction_target,
+        cooldown_hours, experiment_start_date, experiment_days, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(creator_handle) DO UPDATE SET
+        mode = excluded.mode,
+        main_post_target = excluded.main_post_target,
+        interaction_target = excluded.interaction_target,
+        cooldown_hours = excluded.cooldown_hours,
+        experiment_start_date = excluded.experiment_start_date,
+        experiment_days = excluded.experiment_days,
+        updated_at = excluded.updated_at
+    `).run(
+      creatorHandle,
+      mode,
+      mainPostTarget,
+      interactionTarget,
+      cooldownHours,
+      experimentStartDate,
+      experimentDays,
+      now
+    );
+
+    return this.getOperationMode(creatorHandle);
+  }
+
+  private static toNullableInt(val: unknown): number | null {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.trunc(n);
+  }
+
+  private static mapMetricsRow(row: any): DailyMetricsLog {
+    return {
+      id: row.id,
+      creatorHandle: row.creator_handle,
+      logDate: row.log_date,
+      publishedCount: row.published_count ?? null,
+      totalImpressions: row.total_impressions ?? null,
+      verifiedImpressions: row.verified_impressions ?? null,
+      likes: row.likes ?? null,
+      bookmarks: row.bookmarks ?? null,
+      replies: row.replies ?? null,
+      reposts: row.reposts ?? null,
+      newFollowers: row.new_followers ?? null,
+      unfollowed: row.unfollowed ?? null,
+      profileVisits: row.profile_visits ?? null,
+      dmInquiries: row.dm_inquiries ?? null,
+      potentialClients: row.potential_clients ?? null,
+      productionMinutes: row.production_minutes ?? null,
+      bestContentType: row.best_content_type || '',
+      notes: row.notes || '',
+      updatedAt: row.updated_at
+    };
+  }
+
+  /**
+   * 录入或更新某日真实运营数据（未提供的指标保持 null，绝不虚构）
+   */
+  public static upsertDailyMetrics(
+    creatorHandle: string,
+    payload: {
+      logDate?: string;
+      publishedCount?: number | null;
+      totalImpressions?: number | null;
+      verifiedImpressions?: number | null;
+      likes?: number | null;
+      bookmarks?: number | null;
+      replies?: number | null;
+      reposts?: number | null;
+      newFollowers?: number | null;
+      unfollowed?: number | null;
+      profileVisits?: number | null;
+      dmInquiries?: number | null;
+      potentialClients?: number | null;
+      productionMinutes?: number | null;
+      bestContentType?: string;
+      notes?: string;
+    }
+  ): DailyMetricsLog {
+    const db = getDb();
+    const logDate =
+      payload.logDate && /^\d{4}-\d{2}-\d{2}$/.test(payload.logDate)
+        ? payload.logDate
+        : this.getTodayDateStr();
+    const now = new Date().toISOString();
+    const id = `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    db.prepare(`
+      INSERT INTO daily_metrics_logs (
+        id, creator_handle, log_date, published_count, total_impressions, verified_impressions,
+        likes, bookmarks, replies, reposts, new_followers, unfollowed, profile_visits,
+        dm_inquiries, potential_clients, production_minutes, best_content_type, notes, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(creator_handle, log_date) DO UPDATE SET
+        published_count = excluded.published_count,
+        total_impressions = excluded.total_impressions,
+        verified_impressions = excluded.verified_impressions,
+        likes = excluded.likes,
+        bookmarks = excluded.bookmarks,
+        replies = excluded.replies,
+        reposts = excluded.reposts,
+        new_followers = excluded.new_followers,
+        unfollowed = excluded.unfollowed,
+        profile_visits = excluded.profile_visits,
+        dm_inquiries = excluded.dm_inquiries,
+        potential_clients = excluded.potential_clients,
+        production_minutes = excluded.production_minutes,
+        best_content_type = excluded.best_content_type,
+        notes = excluded.notes,
+        updated_at = excluded.updated_at
+    `).run(
+      id,
+      creatorHandle,
+      logDate,
+      this.toNullableInt(payload.publishedCount),
+      this.toNullableInt(payload.totalImpressions),
+      this.toNullableInt(payload.verifiedImpressions),
+      this.toNullableInt(payload.likes),
+      this.toNullableInt(payload.bookmarks),
+      this.toNullableInt(payload.replies),
+      this.toNullableInt(payload.reposts),
+      this.toNullableInt(payload.newFollowers),
+      this.toNullableInt(payload.unfollowed),
+      this.toNullableInt(payload.profileVisits),
+      this.toNullableInt(payload.dmInquiries),
+      this.toNullableInt(payload.potentialClients),
+      this.toNullableInt(payload.productionMinutes),
+      String(payload.bestContentType || '').trim().slice(0, 60),
+      String(payload.notes || '').trim().slice(0, 500),
+      now
+    );
+
+    const saved = db
+      .prepare('SELECT * FROM daily_metrics_logs WHERE creator_handle = ? AND log_date = ?')
+      .get(creatorHandle, logDate);
+    return this.mapMetricsRow(saved);
+  }
+
+  public static listDailyMetrics(creatorHandle: string, limit = 30): DailyMetricsLog[] {
+    const db = getDb();
+    const rows = db
+      .prepare(
+        'SELECT * FROM daily_metrics_logs WHERE creator_handle = ? ORDER BY log_date DESC LIMIT ?'
+      )
+      .all(creatorHandle, Math.min(Math.max(limit, 1), 90)) as any[];
+    return rows.map(r => this.mapMetricsRow(r));
+  }
+
+  private static sumNullable(values: Array<number | null>): number | null {
+    const valid = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    if (valid.length === 0) return null;
+    return valid.reduce((a, b) => a + b, 0);
+  }
+
+  public static summarizePeriod(logs: DailyMetricsLog[], days: number): ReviewPeriodSummary {
+    const cutoffMs = Date.parse(`${this.getTodayDateStr()}T00:00:00Z`) - (days - 1) * 86_400_000;
+    const slice = logs.filter(l => {
+      const ms = Date.parse(`${l.logDate}T00:00:00Z`);
+      return !Number.isNaN(ms) && ms >= cutoffMs;
+    });
+
+    const totalLikes = this.sumNullable(slice.map(s => s.likes));
+    const totalBookmarks = this.sumNullable(slice.map(s => s.bookmarks));
+    const totalReplies = this.sumNullable(slice.map(s => s.replies));
+    const totalReposts = this.sumNullable(slice.map(s => s.reposts));
+    const engParts = [totalLikes, totalBookmarks, totalReplies, totalReposts].filter(
+      (v): v is number => v !== null
+    );
+    const totalEngagements = engParts.length > 0 ? engParts.reduce((a, b) => a + b, 0) : null;
+
+    const totalNew = this.sumNullable(slice.map(s => s.newFollowers));
+    const totalUnf = this.sumNullable(slice.map(s => s.unfollowed));
+    const netFollowers =
+      totalNew !== null || totalUnf !== null ? (totalNew ?? 0) - (totalUnf ?? 0) : null;
+
+    const mins = slice
+      .map(s => s.productionMinutes)
+      .filter((v): v is number => typeof v === 'number');
+    const avgProductionMinutes =
+      mins.length > 0 ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null;
+
+    const typeCounts = new Map<string, number>();
+    for (const s of slice) {
+      if (s.bestContentType) {
+        typeCounts.set(s.bestContentType, (typeCounts.get(s.bestContentType) || 0) + 1);
+      }
+    }
+    let topContentType: string | null = null;
+    let bestCnt = 0;
+    for (const [k, v] of typeCounts.entries()) {
+      if (v > bestCnt) {
+        bestCnt = v;
+        topContentType = k;
+      }
+    }
+
+    return {
+      days,
+      recordedDays: slice.length,
+      totalPublished: this.sumNullable(slice.map(s => s.publishedCount)),
+      totalImpressions: this.sumNullable(slice.map(s => s.totalImpressions)),
+      verifiedImpressions: this.sumNullable(slice.map(s => s.verifiedImpressions)),
+      totalEngagements,
+      netFollowers,
+      totalProfileVisits: this.sumNullable(slice.map(s => s.profileVisits)),
+      totalDmInquiries: this.sumNullable(slice.map(s => s.dmInquiries)),
+      totalPotentialClients: this.sumNullable(slice.map(s => s.potentialClients)),
+      avgProductionMinutes,
+      topContentType
+    };
+  }
+
+  public static getReviewSummary(creatorHandle: string): {
+    last7Days: ReviewPeriodSummary;
+    last14Days: ReviewPeriodSummary;
+  } {
+    const logs = this.listDailyMetrics(creatorHandle, 30);
+    return {
+      last7Days: this.summarizePeriod(logs, 7),
+      last14Days: this.summarizePeriod(logs, 14)
     };
   }
 

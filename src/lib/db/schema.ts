@@ -182,4 +182,40 @@ CREATE TABLE IF NOT EXISTS reply_targets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_reply_targets_creator ON reply_targets(creator_handle, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS operation_mode_settings (
+  creator_handle TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'sprint',
+  main_post_target INTEGER NOT NULL DEFAULT 5,
+  interaction_target INTEGER NOT NULL DEFAULT 30,
+  cooldown_hours REAL NOT NULL DEFAULT 2,
+  experiment_start_date TEXT NOT NULL,
+  experiment_days INTEGER NOT NULL DEFAULT 14,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_metrics_logs (
+  id TEXT PRIMARY KEY,
+  creator_handle TEXT NOT NULL,
+  log_date TEXT NOT NULL,
+  published_count INTEGER,
+  total_impressions INTEGER,
+  verified_impressions INTEGER,
+  likes INTEGER,
+  bookmarks INTEGER,
+  replies INTEGER,
+  reposts INTEGER,
+  new_followers INTEGER,
+  unfollowed INTEGER,
+  profile_visits INTEGER,
+  dm_inquiries INTEGER,
+  potential_clients INTEGER,
+  production_minutes INTEGER,
+  best_content_type TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE(creator_handle, log_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_metrics_creator ON daily_metrics_logs(creator_handle, log_date DESC);
 `;
