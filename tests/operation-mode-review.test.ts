@@ -4,9 +4,10 @@ import { GrowthPlaybookService } from '@/lib/studio/growth-playbook.service';
 import { TODAY_CONTENT_PACK } from '@/lib/content/daily-packs';
 
 describe('三档运营模式、每日真实数据复盘与今日发布包验收', () => {
-  const handle = '@kiYuanly';
+  const handle = '@mode_test_creator';
 
   beforeEach(() => {
+    process.env.DATABASE_PATH = ':memory:';
     resetDbForTests(':memory:');
   });
 

@@ -121,6 +121,33 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
     setTimeout(() => setCopiedKey(prev => (prev === key ? null : prev)), 2000);
   };
 
+  const copyImageToClipboard = async (key: string, imageUrl: string) => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('图片加载失败'));
+        img.src = imageUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('无法创建画布');
+      ctx.drawImage(img, 0, 0);
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob || typeof ClipboardItem === 'undefined') {
+        throw new Error('当前浏览器不支持一键复制图片');
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(prev => (prev === key ? null : prev)), 2500);
+    } catch {
+      alert('当前浏览器限制了自动写入图片，请直接右键图片选择「复制图片」再 Ctrl+V 粘贴到 X。');
+    }
+  };
+
   const handleSwitchMode = async (mode: OperationModeType) => {
     setSavingMode(true);
     try {
@@ -311,7 +338,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
                   </>
                 ) : (
                   <>
-                    <MessageSquare className="h-3.5 w-3.5" /> 复制首评建议
+                    <MessageSquare className="h-3.5 w-3.5" /> 复制首评
                   </>
                 )}
               </button>
@@ -330,7 +357,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
             {/* First comment & engagement suggestions */}
             <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 space-y-2 text-xs">
               <div>
-                <span className="font-semibold text-cyan-300">首评建议：</span>
+                <span className="font-semibold text-cyan-300">首评文案：</span>
                 <span className="text-slate-300">{post.firstComment}</span>
               </div>
               <div className="space-y-1 text-slate-400">
@@ -356,15 +383,32 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-slate-400 inline-flex items-center gap-1">
-                  <ImageIcon className="h-3.5 w-3.5 text-cyan-400" /> 点击图片放大预览
+                  <ImageIcon className="h-3.5 w-3.5 text-cyan-400" /> 点击放大
                 </span>
-                <a
-                  href={post.imageUrl}
-                  download={`${post.id}-${TODAY_CONTENT_PACK.date}.jpg`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/25 transition-colors"
-                >
-                  <Download className="h-3.5 w-3.5" /> 下载配图 (JPG)
-                </a>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyImageToClipboard(`${post.id}-img`, post.imageUrl!)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                  >
+                    {copiedKey === `${post.id}-img` ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> 已复制图片 (去 X 按 Ctrl+V)
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" /> 复制图片
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={post.imageUrl}
+                    download={`${post.id}-${TODAY_CONTENT_PACK.date}.jpg`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/25 transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" /> 下载配图
+                  </a>
+                </div>
               </div>
               {post.imagePrompt && (
                 <details className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-400">
