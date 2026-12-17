@@ -24,6 +24,7 @@ export interface DailyMetricsLog {
   id: string;
   creatorHandle: string;
   logDate: string;
+  platform: PlatformId;
   publishedCount: number | null;
   totalImpressions: number | null;
   verifiedImpressions: number | null;
@@ -53,8 +54,25 @@ export interface ReviewPeriodSummary {
   totalProfileVisits: number | null;
   totalDmInquiries: number | null;
   totalPotentialClients: number | null;
+  totalProductionMinutes: number | null;
   avgProductionMinutes: number | null;
+  impressionsPerPost: number | null;
+  engagementRatePct: number | null;
+  impressionsPerHour: number | null;
+  engagementsPerHour: number | null;
   topContentType: string | null;
+}
+
+export interface PlatformReviewBundle {
+  last7Days: ReviewPeriodSummary;
+  last14Days: ReviewPeriodSummary;
+  byPlatform: Record<
+    PlatformId,
+    {
+      last7Days: ReviewPeriodSummary;
+      last14Days: ReviewPeriodSummary;
+    }
+  >;
 }
 
 export const OPERATION_MODE_PRESETS: Record<
@@ -354,11 +372,16 @@ export class GrowthPlaybookService {
     return Math.trunc(n);
   }
 
+  private static normalizePlatform(val?: unknown): PlatformId {
+    return val === 'xiaohongshu' || val === 'wechat' || val === 'x' ? val : 'x';
+  }
+
   private static mapMetricsRow(row: any): DailyMetricsLog {
     return {
       id: row.id,
       creatorHandle: row.creator_handle,
       logDate: row.log_date,
+      platform: this.normalizePlatform(row.platform),
       publishedCount: row.published_count ?? null,
       totalImpressions: row.total_impressions ?? null,
       verifiedImpressions: row.verified_impressions ?? null,
@@ -379,12 +402,13 @@ export class GrowthPlaybookService {
   }
 
   /**
-   * 录入或更新某日真实运营数据（未提供的指标保持 null，绝不虚构）
+   * 录入或更新某日、某平台真实运营数据（未提供的指标保持 null，绝不虚构）
    */
   public static upsertDailyMetrics(
     creatorHandle: string,
     payload: {
       logDate?: string;
+      platform?: PlatformId;
       publishedCount?: number | null;
       totalImpressions?: number | null;
       verifiedImpressions?: number | null;
@@ -407,16 +431,17 @@ export class GrowthPlaybookService {
       payload.logDate && /^\d{4}-\d{2}-\d{2}$/.test(payload.logDate)
         ? payload.logDate
         : this.getTodayDateStr();
+    const platform = this.normalizePlatform(payload.platform);
     const now = new Date().toISOString();
     const id = `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
     db.prepare(`
       INSERT INTO daily_metrics_logs (
-        id, creator_handle, log_date, published_count, total_impressions, verified_impressions,
+        id, creator_handle, log_date, platform, published_count, total_impressions, verified_impressions,
         likes, bookmarks, replies, reposts, new_followers, unfollowed, profile_visits,
         dm_inquiries, potential_clients, production_minutes, best_content_type, notes, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(creator_handle, log_date) DO UPDATE SET
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(creator_handle, log_date, platform) DO UPDATE SET
         published_count = excluded.published_count,
         total_impressions = excluded.total_impressions,
         verified_impressions = excluded.verified_impressions,
@@ -437,6 +462,7 @@ export class GrowthPlaybookService {
       id,
       creatorHandle,
       logDate,
+      platform,
       this.toNullableInt(payload.publishedCount),
       this.toNullableInt(payload.totalImpressions),
       this.toNullableInt(payload.verifiedImpressions),
@@ -456,18 +482,30 @@ export class GrowthPlaybookService {
     );
 
     const saved = db
-      .prepare('SELECT * FROM daily_metrics_logs WHERE creator_handle = ? AND log_date = ?')
-      .get(creatorHandle, logDate);
+      .prepare('SELECT * FROM daily_metrics_logs WHERE creator_handle = ? AND log_date = ? AND platform = ?')
+      .get(creatorHandle, logDate, platform);
     return this.mapMetricsRow(saved);
   }
 
-  public static listDailyMetrics(creatorHandle: string, limit = 30): DailyMetricsLog[] {
+  public static listDailyMetrics(
+    creatorHandle: string,
+    limit = 90,
+    platform?: PlatformId
+  ): DailyMetricsLog[] {
     const db = getDb();
-    const rows = db
-      .prepare(
-        'SELECT * FROM daily_metrics_logs WHERE creator_handle = ? ORDER BY log_date DESC LIMIT ?'
-      )
-      .all(creatorHandle, Math.min(Math.max(limit, 1), 90)) as any[];
+    const safeLimit = Math.min(Math.max(limit, 1), 180);
+    const rows =
+      platform && ['x', 'xiaohongshu', 'wechat'].includes(platform)
+        ? (db
+            .prepare(
+              'SELECT * FROM daily_metrics_logs WHERE creator_handle = ? AND platform = ? ORDER BY log_date DESC, updated_at DESC LIMIT ?'
+            )
+            .all(creatorHandle, platform, safeLimit) as any[])
+        : (db
+            .prepare(
+              'SELECT * FROM daily_metrics_logs WHERE creator_handle = ? ORDER BY log_date DESC, platform ASC LIMIT ?'
+            )
+            .all(creatorHandle, safeLimit) as any[]);
     return rows.map(r => this.mapMetricsRow(r));
   }
 
@@ -484,6 +522,9 @@ export class GrowthPlaybookService {
       return !Number.isNaN(ms) && ms >= cutoffMs;
     });
 
+    const distinctDates = new Set(slice.map(s => s.logDate));
+    const totalPublished = this.sumNullable(slice.map(s => s.publishedCount));
+    const totalImpressions = this.sumNullable(slice.map(s => s.totalImpressions));
     const totalLikes = this.sumNullable(slice.map(s => s.likes));
     const totalBookmarks = this.sumNullable(slice.map(s => s.bookmarks));
     const totalReplies = this.sumNullable(slice.map(s => s.replies));
@@ -501,8 +542,26 @@ export class GrowthPlaybookService {
     const mins = slice
       .map(s => s.productionMinutes)
       .filter((v): v is number => typeof v === 'number');
+    const totalProductionMinutes = mins.length > 0 ? mins.reduce((a, b) => a + b, 0) : null;
     const avgProductionMinutes =
-      mins.length > 0 ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null;
+      totalProductionMinutes !== null ? Math.round(totalProductionMinutes / mins.length) : null;
+
+    const impressionsPerPost =
+      totalImpressions !== null && totalPublished !== null && totalPublished > 0
+        ? Math.round(totalImpressions / totalPublished)
+        : null;
+    const engagementRatePct =
+      totalEngagements !== null && totalImpressions !== null && totalImpressions > 0
+        ? Math.round((totalEngagements / totalImpressions) * 10000) / 100
+        : null;
+    const hours =
+      totalProductionMinutes !== null && totalProductionMinutes > 0
+        ? totalProductionMinutes / 60
+        : null;
+    const impressionsPerHour =
+      totalImpressions !== null && hours !== null ? Math.round(totalImpressions / hours) : null;
+    const engagementsPerHour =
+      totalEngagements !== null && hours !== null ? Math.round(totalEngagements / hours) : null;
 
     const typeCounts = new Map<string, number>();
     for (const s of slice) {
@@ -521,28 +580,48 @@ export class GrowthPlaybookService {
 
     return {
       days,
-      recordedDays: slice.length,
-      totalPublished: this.sumNullable(slice.map(s => s.publishedCount)),
-      totalImpressions: this.sumNullable(slice.map(s => s.totalImpressions)),
+      recordedDays: distinctDates.size,
+      totalPublished,
+      totalImpressions,
       verifiedImpressions: this.sumNullable(slice.map(s => s.verifiedImpressions)),
       totalEngagements,
       netFollowers,
       totalProfileVisits: this.sumNullable(slice.map(s => s.profileVisits)),
       totalDmInquiries: this.sumNullable(slice.map(s => s.dmInquiries)),
       totalPotentialClients: this.sumNullable(slice.map(s => s.potentialClients)),
+      totalProductionMinutes,
       avgProductionMinutes,
+      impressionsPerPost,
+      engagementRatePct,
+      impressionsPerHour,
+      engagementsPerHour,
       topContentType
     };
   }
 
-  public static getReviewSummary(creatorHandle: string): {
-    last7Days: ReviewPeriodSummary;
-    last14Days: ReviewPeriodSummary;
-  } {
-    const logs = this.listDailyMetrics(creatorHandle, 30);
+  public static getReviewSummary(creatorHandle: string): PlatformReviewBundle {
+    const logs = this.listDailyMetrics(creatorHandle, 120);
+    const xLogs = logs.filter(l => l.platform === 'x');
+    const xhsLogs = logs.filter(l => l.platform === 'xiaohongshu');
+    const wxLogs = logs.filter(l => l.platform === 'wechat');
+
     return {
       last7Days: this.summarizePeriod(logs, 7),
-      last14Days: this.summarizePeriod(logs, 14)
+      last14Days: this.summarizePeriod(logs, 14),
+      byPlatform: {
+        x: {
+          last7Days: this.summarizePeriod(xLogs, 7),
+          last14Days: this.summarizePeriod(xLogs, 14)
+        },
+        xiaohongshu: {
+          last7Days: this.summarizePeriod(xhsLogs, 7),
+          last14Days: this.summarizePeriod(xhsLogs, 14)
+        },
+        wechat: {
+          last7Days: this.summarizePeriod(wxLogs, 7),
+          last14Days: this.summarizePeriod(wxLogs, 14)
+        }
+      }
     };
   }
 

@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS creation_batches (
   id TEXT PRIMARY KEY,
   creator_handle TEXT NOT NULL,
   batch_count INTEGER NOT NULL,
+  platform_mode TEXT NOT NULL DEFAULT 'x',
   status TEXT NOT NULL DEFAULT 'pending',
   progress INTEGER NOT NULL DEFAULT 0,
   text_model TEXT NOT NULL DEFAULT 'gemini-2.0-flash',
@@ -99,6 +100,7 @@ CREATE TABLE IF NOT EXISTS generation_items (
   id TEXT PRIMARY KEY,
   batch_id TEXT NOT NULL,
   sequence_no INTEGER NOT NULL,
+  target_platform TEXT NOT NULL DEFAULT 'x',
   title TEXT NOT NULL,
   angle TEXT NOT NULL,
   image_prompt TEXT NOT NULL DEFAULT '',
@@ -203,6 +205,7 @@ CREATE TABLE IF NOT EXISTS daily_metrics_logs (
   id TEXT PRIMARY KEY,
   creator_handle TEXT NOT NULL,
   log_date TEXT NOT NULL,
+  platform TEXT NOT NULL DEFAULT 'x',
   published_count INTEGER,
   total_impressions INTEGER,
   verified_impressions INTEGER,
@@ -219,8 +222,8 @@ CREATE TABLE IF NOT EXISTS daily_metrics_logs (
   best_content_type TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
-  UNIQUE(creator_handle, log_date)
+  UNIQUE(creator_handle, log_date, platform)
 );
 
-CREATE INDEX IF NOT EXISTS idx_daily_metrics_creator ON daily_metrics_logs(creator_handle, log_date DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_metrics_creator ON daily_metrics_logs(creator_handle, log_date DESC, platform);
 `;

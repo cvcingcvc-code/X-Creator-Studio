@@ -1,9 +1,12 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { resetDbForTests } from '@/lib/db/client';
 import { StudioDeskService } from '@/lib/studio/studio-desk.service';
 import { GrowthPlaybookService } from '@/lib/studio/growth-playbook.service';
+import { CreationFactoryService } from '@/lib/factory/creation-factory.service';
 import { evaluatePlatformReachHealth } from '@/lib/platforms/platform-specs';
-import { TODAY_CONTENT_PACK } from '@/lib/content/daily-packs';
+import { DAILY_CONTENT_PACKS } from '@/lib/content/daily-packs';
 
 describe('三平台同步内容制作（X + 小红书 + 微信公众号）', () => {
   const handle = '@tri_platform_test';
@@ -124,34 +127,153 @@ describe('三平台同步内容制作（X + 小红书 + 微信公众号）', () 
     expect(xGood.hints.length).toBe(0);
   });
 
-  it('4. 今日发布包全部 7 篇（5 主帖 + 2 备用）均包含完整小红书与公众号原生适配内容', () => {
-    expect(TODAY_CONTENT_PACK.posts.length).toBe(7);
+  it('4. 全部历史与当日发布包（Day 2 + Day 1）均包含完整三平台文案与合规体检通过，且 Day 2 具备三平台专属配图', () => {
+    expect(DAILY_CONTENT_PACKS.length).toBeGreaterThanOrEqual(2);
+    expect(DAILY_CONTENT_PACKS[0].date).toBe('2026-12-17');
+    expect(DAILY_CONTENT_PACKS[1].date).toBe('2026-12-11');
 
-    for (const post of TODAY_CONTENT_PACK.posts) {
-      // 小红书规范验收
-      expect(post.xiaohongshu.title.length).toBeGreaterThan(4);
-      expect(post.xiaohongshu.title.length).toBeLessThanOrEqual(22);
-      expect(post.xiaohongshu.tags.length).toBeGreaterThanOrEqual(3);
-      expect(post.xiaohongshu.slidePlan.length).toBeGreaterThanOrEqual(3);
-      const xhsHealth = evaluatePlatformReachHealth({
-        platform: 'xiaohongshu',
-        title: post.xiaohongshu.title,
-        text: `${post.xiaohongshu.body}\n${post.xiaohongshu.tags.join(' ')}`,
-        tags: post.xiaohongshu.tags
-      });
-      expect(xhsHealth.level).toBe('good');
+    for (const pack of DAILY_CONTENT_PACKS) {
+      expect(pack.posts.length).toBe(7);
 
-      // 公众号规范验收
-      expect(post.wechat.title.length).toBeGreaterThan(8);
-      expect(post.wechat.summary.length).toBeGreaterThan(20);
-      expect(post.wechat.summary.length).toBeLessThanOrEqual(120);
-      expect(post.wechat.markdownBody).toContain('## ');
-      const wxHealth = evaluatePlatformReachHealth({
-        platform: 'wechat',
-        title: post.wechat.title,
-        text: `${post.wechat.markdownBody}\n${post.wechat.closingCta}`
-      });
-      expect(wxHealth.level).toBe('good');
+      for (const post of pack.posts) {
+        // 小红书规范验收
+        expect(post.xiaohongshu.title.length).toBeGreaterThan(4);
+        expect(post.xiaohongshu.title.length).toBeLessThanOrEqual(22);
+        expect(post.xiaohongshu.tags.length).toBeGreaterThanOrEqual(3);
+        expect(post.xiaohongshu.slidePlan.length).toBeGreaterThanOrEqual(3);
+        const xhsHealth = evaluatePlatformReachHealth({
+          platform: 'xiaohongshu',
+          title: post.xiaohongshu.title,
+          text: `${post.xiaohongshu.body}\n${post.xiaohongshu.tags.join(' ')}`,
+          tags: post.xiaohongshu.tags
+        });
+        expect(xhsHealth.level).toBe('good');
+
+        // 公众号规范验收
+        expect(post.wechat.title.length).toBeGreaterThan(8);
+        expect(post.wechat.summary.length).toBeGreaterThan(20);
+        expect(post.wechat.summary.length).toBeLessThanOrEqual(120);
+        expect(post.wechat.markdownBody).toContain('## ');
+        const wxHealth = evaluatePlatformReachHealth({
+          platform: 'wechat',
+          title: post.wechat.title,
+          text: `${post.wechat.markdownBody}\n${post.wechat.closingCta}`
+        });
+        expect(wxHealth.level).toBe('good');
+      }
     }
+
+    // 验证 Day 2 前 4 篇具备三平台专属配图文件（X 4:3 + 小红书 3:4 + 公众号 2.35:1）
+    const day2Main = DAILY_CONTENT_PACKS[0].posts.slice(0, 4);
+    for (const post of day2Main) {
+      expect(post.imageUrl).toMatch(/^\/content\/2026-12-17\//);
+      expect(post.xiaohongshu.coverImageUrl).toMatch(/^\/content\/2026-12-17\/xhs-/);
+      expect(post.wechat.coverImageUrl).toMatch(/^\/content\/2026-12-17\/wechat-/);
+      expect(fs.existsSync(path.join(process.cwd(), 'public', post.imageUrl!))).toBe(true);
+      expect(fs.existsSync(path.join(process.cwd(), 'public', post.xiaohongshu.coverImageUrl!))).toBe(true);
+      expect(fs.existsSync(path.join(process.cwd(), 'public', post.wechat.coverImageUrl!))).toBe(true);
+    }
+  });
+
+  it('5. 批量工坊支持 tri_platform 三平台轮转生成并输出平台专属配图比例与发布入口', async () => {
+    const batch = await CreationFactoryService.startBatchCreation({
+      creatorHandle: handle,
+      count: 5,
+      platformMode: 'tri_platform',
+      customTopic: 'Transformer 与普通人 AI 提效'
+    });
+
+    expect(batch.platformMode).toBe('tri_platform');
+    expect(batch.items.length).toBe(5);
+    expect(batch.items.map(i => i.targetPlatform)).toEqual([
+      'x',
+      'xiaohongshu',
+      'wechat',
+      'x',
+      'xiaohongshu'
+    ]);
+    expect(batch.items[0].imagePrompt).toContain('4:3');
+    expect(batch.items[1].imagePrompt).toContain('3:4');
+    expect(batch.items[2].imagePrompt).toContain('2.35:1');
+
+    const xhsConfirm = CreationFactoryService.confirmItem(batch.id, batch.items[1].id);
+    expect(xhsConfirm.targetPlatform).toBe('xiaohongshu');
+    expect(xhsConfirm.webIntentUrl).toContain('creator.xiaohongshu.com');
+
+    const wxConfirm = CreationFactoryService.confirmItem(batch.id, batch.items[2].id);
+    expect(wxConfirm.targetPlatform).toBe('wechat');
+    expect(wxConfirm.webIntentUrl).toContain('mp.weixin.qq.com');
+  });
+
+  it('6. 每日真实数据复盘支持同日分平台（X / 小红书 / 公众号）独立录入与 7/14 天 ROI 对比', () => {
+    const today = GrowthPlaybookService.getTodayDateStr();
+
+    GrowthPlaybookService.upsertDailyMetrics(handle, {
+      logDate: today,
+      platform: 'x',
+      publishedCount: 4,
+      totalImpressions: 8000,
+      likes: 80,
+      bookmarks: 60,
+      replies: 20,
+      reposts: 40,
+      newFollowers: 15,
+      unfollowed: 3,
+      productionMinutes: 120,
+      bestContentType: '技术科普'
+    });
+
+    GrowthPlaybookService.upsertDailyMetrics(handle, {
+      logDate: today,
+      platform: 'xiaohongshu',
+      publishedCount: 2,
+      totalImpressions: 12000,
+      likes: 180,
+      bookmarks: 240,
+      replies: 30,
+      reposts: 30,
+      newFollowers: 42,
+      productionMinutes: 60,
+      bestContentType: '实操应用'
+    });
+
+    GrowthPlaybookService.upsertDailyMetrics(handle, {
+      logDate: today,
+      platform: 'wechat',
+      publishedCount: 1,
+      totalImpressions: 3000,
+      likes: 45,
+      bookmarks: 60,
+      replies: 15,
+      reposts: 30,
+      newFollowers: 20,
+      potentialClients: 2,
+      productionMinutes: 90,
+      bestContentType: '技术避坑'
+    });
+
+    const allLogs = GrowthPlaybookService.listDailyMetrics(handle);
+    expect(allLogs.length).toBe(3);
+
+    const review = GrowthPlaybookService.getReviewSummary(handle);
+    // 汇总：同日 3 条记录仍计为 1 天，总曝光 23000
+    expect(review.last7Days.recordedDays).toBe(1);
+    expect(review.last7Days.totalImpressions).toBe(23000);
+    expect(review.last7Days.totalPotentialClients).toBe(2);
+
+    // X：8000曝光 / 2小时 = 4000/h，总互动 200 / 8000 = 2.5%
+    expect(review.byPlatform.x.last7Days.impressionsPerPost).toBe(2000);
+    expect(review.byPlatform.x.last7Days.impressionsPerHour).toBe(4000);
+    expect(review.byPlatform.x.last7Days.engagementRatePct).toBe(2.5);
+
+    // 小红书：12000曝光 / 1小时 = 12000/h，总互动 480 / 1小时 = 480/h
+    expect(review.byPlatform.xiaohongshu.last7Days.impressionsPerHour).toBe(12000);
+    expect(review.byPlatform.xiaohongshu.last7Days.engagementsPerHour).toBe(480);
+    expect(review.byPlatform.xiaohongshu.last7Days.engagementRatePct).toBe(4);
+
+    // 公众号：3000曝光 / 1.5小时 = 2000/h，互动 150 / 3000 = 5%
+    expect(review.byPlatform.wechat.last7Days.impressionsPerHour).toBe(2000);
+    expect(review.byPlatform.wechat.last7Days.engagementRatePct).toBe(5);
+    expect(review.byPlatform.wechat.last14Days.totalPotentialClients).toBe(2);
   });
 });

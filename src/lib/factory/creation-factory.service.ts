@@ -1,13 +1,15 @@
 import { getDb } from '@/lib/db/client';
-import { CreationBatch, GenerationItem, BatchCount } from '@/types';
+import { CreationBatch, FactoryPlatformMode, GenerationItem, BatchCount, PlatformId } from '@/types';
 import { SearchOrchestratorService } from '@/lib/search/search-orchestrator.service';
 import { OriginalityService } from '@/lib/originality/originality.service';
 import { ComplianceEngineService } from '@/lib/compliance/compliance-engine.service';
+import { PLATFORM_ORDER, PLATFORM_SPECS } from '@/lib/platforms/platform-specs';
 
 export interface CreateBatchOptions {
   creatorHandle: string;
   count: BatchCount; // 1 | 5 | 10 | 20
   customTopic?: string;
+  platformMode?: FactoryPlatformMode;
   textModel?: string;
   imageModel?: string;
 }
@@ -44,6 +46,7 @@ export class CreationFactoryService {
   private static async generateCopyWithRealLlm(params: {
     topic: string;
     angle: string;
+    platform: PlatformId;
     sourceSummary: string;
     toneStyle: string;
     model: string;
@@ -52,6 +55,7 @@ export class CreationFactoryService {
     const apiKey = deepseekKey || process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
     if (!apiKey) return null;
 
+    const spec = PLATFORM_SPECS[params.platform];
     const baseUrl = (
       deepseekKey
         ? (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1')
@@ -73,11 +77,11 @@ export class CreationFactoryService {
           messages: [
             {
               role: 'system',
-              content: `你是专业的 X (Twitter) 内容创作助手。风格要求：${params.toneStyle}。严格遵守原创性与平台合规要求，不使用夸张营销词汇，不堆砌超过 2 个标签。`
+              content: `你是专业的 ${spec.name} 内容创作助手。平台定位：${spec.positioning}。风格要求：${params.toneStyle}。规则：${spec.contentFormula.join('；')}。严禁夸大营销或违规导流。`
             },
             {
               role: 'user',
-              content: `请围绕选题「${params.topic}」，从视角「${params.angle}」撰写 1 条中文 X 推文。参考真实信源：${params.sourceSummary}。结尾附带 1 个开放式互动提问。`
+              content: `请围绕选题「${params.topic}」，从视角「${params.angle}」撰写 1 篇适配 ${spec.name} 的中文内容（${spec.idealLengthLabel}）。参考真实信源：${params.sourceSummary}。`
             }
           ]
         })
@@ -160,17 +164,20 @@ export class CreationFactoryService {
       );
     }
 
+    const platformMode: FactoryPlatformMode = options.platformMode || 'x';
+
     // 1. 初始化批次记录
     db.prepare(`
       INSERT INTO creation_batches (
-        id, creator_handle, batch_count, status, progress,
+        id, creator_handle, batch_count, platform_mode, status, progress,
         text_model, image_model, total_tokens_used, estimated_cost_usd,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       batchId,
       options.creatorHandle,
       options.count,
+      platformMode,
       'running',
       10,
       textModel,
@@ -195,17 +202,26 @@ export class CreationFactoryService {
     const items: GenerationItem[] = [];
     let totalTokens = 0;
 
-    // 4. 为每个批次槽位生成具有鲜明差异化的独立选题与内容
+    // 4. 为每个批次槽位生成具有鲜明差异化的独立选题与内容（支持单平台或三平台轮转）
     for (let i = 0; i < options.count; i++) {
       const itemId = `item_${batchId}_${i + 1}`;
+      const targetPlatform: PlatformId =
+        platformMode === 'tri_platform' ? PLATFORM_ORDER[i % 3] : platformMode;
+      const spec = PLATFORM_SPECS[targetPlatform];
       const searchRef = searchResult.items.length > 0
         ? searchResult.items[i % searchResult.items.length]
         : undefined;
       const topicTitle = this.synthesizeTopic(i, searchRef, options.customTopic);
       const angle = this.synthesizeAngle(i);
 
-      // 设计配图提示词
-      const imagePrompt = `Minimalist editorial infographic card visualizing "${topicTitle}", angle: "${angle}", clean grid layout, high contrast typography, cool slate & cyan palette, 16:9`;
+      // 按平台规范设计配图提示词（X 4:3 / 小红书 3:4 竖版 / 公众号 2.35:1 头图）
+      const ratioHint =
+        targetPlatform === 'xiaohongshu'
+          ? '3:4 vertical RedNote carousel cover card (900x1200)'
+          : targetPlatform === 'wechat'
+          ? '2.35:1 widescreen WeChat Official Account header banner (900x383, centered safe area)'
+          : '4:3 landscape X infographic comparison card (1200x900)';
+      const imagePrompt = `Minimalist editorial Chinese AI infographic (${ratioHint}) visualizing "${topicTitle}", angle: "${angle}", off-white #F9F9F6 background, deep navy #1E3A5F & teal #3B8D99 accents`;
 
       // 若配置了真实生图 API 则请求真实接口，否则保持空并标注等待人工上传
       let imageUrl: string | undefined;
@@ -217,12 +233,13 @@ export class CreationFactoryService {
         }
       }
 
-      // 若配置了真实文字大模型 API 则真实调用，否则诚实组装基于真实检索源的草稿骨架
+      // 若配置了真实文字大模型 API 则真实调用，否则诚实组装基于真实检索源的平台草稿骨架
       let generatedText: string;
       const llmResult = runtime.textApiConfigured
         ? await this.generateCopyWithRealLlm({
             topic: topicTitle,
             angle,
+            platform: targetPlatform,
             sourceSummary: searchRef ? `${searchRef.title} (${searchRef.source} - ${searchRef.url})` : '无外部信源',
             toneStyle,
             model: textModel
@@ -233,7 +250,7 @@ export class CreationFactoryService {
         generatedText = llmResult.text;
         totalTokens += llmResult.tokens;
       } else {
-        generatedText = this.synthesizeDraftOutline(topicTitle, angle, searchRef, i);
+        generatedText = this.synthesizeDraftOutline(topicTitle, angle, searchRef, i, targetPlatform);
       }
 
       // 真实原创性检测（与历史库查重 + 同批次内交叉查重 + 图片感知哈希）
@@ -254,8 +271,9 @@ export class CreationFactoryService {
       const item: GenerationItem = {
         id: itemId,
         batchId,
+        targetPlatform,
         topic: topicTitle,
-        angle,
+        angle: `${spec.shortName} · ${angle}`,
         imagePrompt,
         imageUrl,
         imageSource,
@@ -276,12 +294,12 @@ export class CreationFactoryService {
 
       db.prepare(`
         INSERT INTO generation_items (
-          id, batch_id, sequence_no, title, angle, image_prompt,
+          id, batch_id, sequence_no, target_platform, title, angle, image_prompt,
           image_url, image_source, generated_text, originality_score, originality_status,
           originality_reasons, compliance_status, compliance_violations,
           sources, status, is_confirmed, created_at, updated_at
         ) VALUES (
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?,
           ?, ?, ?,
           ?, ?, ?, ?, ?
@@ -290,6 +308,7 @@ export class CreationFactoryService {
         item.id,
         item.batchId,
         i + 1,
+        targetPlatform,
         item.topic,
         item.angle,
         item.imagePrompt,
@@ -326,6 +345,7 @@ export class CreationFactoryService {
       id: batchId,
       creatorHandle: options.creatorHandle,
       batchCount: options.count,
+      platformMode,
       status: 'completed',
       progress: 100,
       textModel,
@@ -391,12 +411,52 @@ export class CreationFactoryService {
     topic: string,
     angle: string,
     ref: any,
-    index: number
+    index: number,
+    platform: PlatformId = 'x'
   ): string {
     const cleanBase = topic.split('·')[0].trim();
     const refLine = ref
       ? `真实信源参考：${ref.title.slice(0, 60)}（来源：${ref.source}）`
       : '建议补充 1 条可验证的一手来源或实验记录。';
+
+    if (platform === 'xiaohongshu') {
+      return [
+        `【小红书标题建议】小白秒懂！${cleanBase.slice(0, 12)}避坑法`,
+        '',
+        `📌 切入角度：${angle}`,
+        `📌 ${refLine}`,
+        '',
+        `1️⃣ 常见痛点：为什么多数人第一步就容易踩坑？`,
+        `2️⃣ 大白话 3 步清单：把核心做法拆成今天就能抄走的动作；`,
+        `3️⃣ 3:4 配图分镜：P1 痛点封面｜P2 反面踩坑 ❌｜P3 正确步骤 ✅｜P4 总结清单。`,
+        '',
+        `先点赞收藏防丢，你在实操时最卡哪一步？`,
+        `#AI实操 #效率工具 #普通人学AI #避坑指南`
+      ].join('\n');
+    }
+
+    if (platform === 'wechat') {
+      return [
+        `# 把「${cleanBase.slice(0, 18)}」讲透：避坑与落地清单`,
+        '',
+        `> 推送摘要（≤120字）：围绕「${cleanBase.slice(0, 20)}」拆解核心误区与可执行落地步骤，适合收藏复查。`,
+        '',
+        `## 01｜为什么这个议题值得重新拆一遍`,
+        `切入视角：${angle}`,
+        `${refLine}`,
+        '',
+        `## 02｜核心原理与常见翻车对比`,
+        `请结合真实一手经历补充 1 个具体踩坑案例（写明前提条件、实测现象与修正动作），让读者一眼看懂差异。`,
+        '',
+        `## 03｜今天就能执行的 3 步落地清单`,
+        `1. 明确目标与最小验证边界，避免一开始就过度复杂化；`,
+        `2. 保留真实对照数据与可追溯来源，不做夸大承诺；`,
+        `3. 将验证通过的模板沉淀进长期知识库，持续复用迭代。`,
+        '',
+        `## 写在最后`,
+        `你在推进类似实践时遇到的最大阻力是什么？欢迎在评论区留言交流，觉得有帮助欢迎点个「在看」。`
+      ].join('\n');
+    }
 
     return [
       `【待润色草稿 #${index + 1}】关于「${cleanBase}」的切入观察`,
@@ -409,7 +469,7 @@ export class CreationFactoryService {
       `2. 实操发现：补充你的第一手数据、踩坑记录或具体对比结论。`,
       `3. 结论边界：明确适用条件与潜在局限，不做绝对化承诺。`,
       '',
-      `互动引导：你在推进类似实践时，遇到的最大阻力是什么？欢迎在评论区交流。`
+      `互动引导：你在推进类似实践时，遇到的最大阻力是什么？欢迎在评论区交流？`
     ].join('\n');
   }
 
@@ -427,6 +487,9 @@ export class CreationFactoryService {
 
     const batch = db.prepare('SELECT * FROM creation_batches WHERE id = ?').get(batchId) as any;
     const creatorHandle = batch?.creator_handle || '@creator';
+    const targetPlatform = (['x', 'xiaohongshu', 'wechat'].includes(item.target_platform)
+      ? item.target_platform
+      : 'x') as PlatformId;
     const nextTopic = patch.topic !== undefined ? patch.topic.trim() : item.title;
     const nextAngle = patch.angle !== undefined ? patch.angle.trim() : item.angle;
     const nextText = patch.generatedText !== undefined ? patch.generatedText : item.generated_text;
@@ -479,6 +542,7 @@ export class CreationFactoryService {
     return {
       id: itemId,
       batchId,
+      targetPlatform,
       topic: nextTopic,
       angle: nextAngle,
       imagePrompt: item.image_prompt,
@@ -513,7 +577,7 @@ export class CreationFactoryService {
   }
 
   /**
-   * 重新生成单个项目
+   * 重新生成单个项目（保留原平台定位）
    */
   public static async regenerateItem(batchId: string, itemId: string): Promise<GenerationItem | null> {
     const db = getDb();
@@ -522,10 +586,13 @@ export class CreationFactoryService {
 
     const batch = db.prepare('SELECT * FROM creation_batches WHERE id = ?').get(batchId) as any;
     const creatorHandle = batch?.creator_handle || '@creator';
+    const targetPlatform = (['x', 'xiaohongshu', 'wechat'].includes(item.target_platform)
+      ? item.target_platform
+      : 'x') as PlatformId;
     const runtime = this.getModelRuntimeStatus();
     const now = new Date().toISOString();
 
-    const newAngle = `【重构视角 #${Date.now() % 1000}】从反面风险、边界条件与落地参数的深度剖析`;
+    const newAngle = `${PLATFORM_SPECS[targetPlatform].shortName} · 【重构视角 #${Date.now() % 1000}】从反面风险、边界条件与落地参数的深度剖析`;
     const baseTopic = item.title.split('·')[0].trim();
 
     let newText: string;
@@ -533,6 +600,7 @@ export class CreationFactoryService {
       ? await this.generateCopyWithRealLlm({
           topic: baseTopic,
           angle: newAngle,
+          platform: targetPlatform,
           sourceSummary: item.sources || '无额外信源',
           toneStyle: '客观犀利、基于一手参数复盘',
           model: batch?.text_model || runtime.textModel
@@ -542,15 +610,7 @@ export class CreationFactoryService {
     if (llmResult) {
       newText = llmResult.text;
     } else {
-      newText = [
-        `【重构草稿】换个角度看「${baseTopic}」：`,
-        '',
-        `多数讨论只看理想效果，但实际落地最容易踩坑的往往是这 2 个隐藏条件：`,
-        `• 容错边界：单点接口失败或限流时，流程是否能够优雅降级而非伪造结果`,
-        `• 真实产出比：每一项投入是否对应可复盘的数据指标`,
-        '',
-        `你在实操中遇到过哪些被低估的隐性卡点？欢迎分享你的踩坑记录。`
-      ].join('\n');
+      newText = this.synthesizeDraftOutline(baseTopic, newAngle, undefined, 0, targetPlatform);
     }
 
     const origAudit = await OriginalityService.auditContent({
@@ -591,6 +651,7 @@ export class CreationFactoryService {
     return {
       id: itemId,
       batchId,
+      targetPlatform,
       topic: item.title,
       angle: newAngle,
       imagePrompt: item.image_prompt,
@@ -609,9 +670,12 @@ export class CreationFactoryService {
   }
 
   /**
-   * 创作者人工确认并生成发布 Intent 链接
+   * 创作者人工确认并生成对应平台的发布通道链接（绝不自动刷帖）
    */
-  public static confirmItem(batchId: string, itemId: string): { confirmed: boolean; webIntentUrl: string; text: string } {
+  public static confirmItem(
+    batchId: string,
+    itemId: string
+  ): { confirmed: boolean; targetPlatform: PlatformId; webIntentUrl: string; text: string } {
     const db = getDb();
     const item = db.prepare('SELECT * FROM generation_items WHERE id = ? AND batch_id = ?').get(itemId, batchId) as any;
     if (!item) throw new Error('未找到该创作项');
@@ -620,6 +684,9 @@ export class CreationFactoryService {
       throw new Error('高风险违规内容已被合规引擎阻止发布，禁止进入发布通道！');
     }
 
+    const targetPlatform = (['x', 'xiaohongshu', 'wechat'].includes(item.target_platform)
+      ? item.target_platform
+      : 'x') as PlatformId;
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE generation_items 
@@ -627,12 +694,14 @@ export class CreationFactoryService {
       WHERE id = ?
     `).run(now, itemId);
 
-    // 使用 X 合规公开 Web Intent，绝非任何自动化刷帖脚本
-    const encodedText = encodeURIComponent(item.generated_text);
-    const webIntentUrl = `https://x.com/intent/tweet?text=${encodedText}`;
+    const webIntentUrl =
+      targetPlatform === 'x'
+        ? `https://x.com/intent/tweet?text=${encodeURIComponent(item.generated_text)}`
+        : PLATFORM_SPECS[targetPlatform].publishUrl;
 
     return {
       confirmed: true,
+      targetPlatform,
       webIntentUrl,
       text: item.generated_text
     };

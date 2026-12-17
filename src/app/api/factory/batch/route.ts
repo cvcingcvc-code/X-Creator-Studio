@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { CreationFactoryService } from '@/lib/factory/creation-factory.service';
 import { getDb, getPersistenceStatus } from '@/lib/db/client';
 import { enforceApiGuard } from '@/lib/security/api-guard';
-import { BatchCount } from '@/types';
+import { BatchCount, FactoryPlatformMode } from '@/types';
 
 export async function GET(req: NextRequest) {
   const blocked = enforceApiGuard(req, { passcodeOnly: true });
@@ -32,6 +32,9 @@ export async function POST(req: NextRequest) {
     const creatorHandle = body.creatorHandle || '@creator';
     const count = (body.count || 5) as BatchCount;
     const customTopic = body.customTopic;
+    const platformMode = (['x', 'xiaohongshu', 'wechat', 'tri_platform'].includes(body.platformMode)
+      ? body.platformMode
+      : 'x') as FactoryPlatformMode;
 
     if (![1, 5, 10, 20].includes(count)) {
       return NextResponse.json({ error: '生成批次数量仅支持 1、5、10 或 20 组' }, { status: 400 });
@@ -47,6 +50,7 @@ export async function POST(req: NextRequest) {
       creatorHandle,
       count,
       customTopic,
+      platformMode,
       textModel: body.textModel,
       imageModel: body.imageModel
     });

@@ -1,3 +1,5 @@
+import { DAY2_TRANSFORMER_PACK } from './day2-transformer';
+
 export interface HookAnalysis {
   hookType: string;
   hookLine: string;
@@ -7,6 +9,7 @@ export interface HookAnalysis {
 export interface XiaohongshuAdaptation {
   title: string; // ≤ 20 字痛点/数字钩子标题
   coverHeadline: string; // 3:4 封面大字文案
+  coverImageUrl?: string; // 3:4 竖版专属封面图
   slidePlan: string[]; // 3:4 竖版多图分镜（P1-P4）
   body: string; // 适配小红书收藏流正文
   tags: string[]; // 3–6 个精准搜索 #标签
@@ -19,6 +22,7 @@ export interface WechatAdaptation {
   altTitle: string; // 备选标题（可做小流量 A/B）
   summary: string; // ≤ 120 字公众号推送摘要
   coverSuggestion: string; // 2.35:1 头图封面建议
+  coverImageUrl?: string; // 2.35:1 专属头图封面
   markdownBody: string; // 完整结构化长文 Markdown（适配公众号编辑器 / md 排版工具）
   closingCta: string; // 文末引导在看 / 留言 / 关注话术
   bestTime: string;
@@ -61,6 +65,7 @@ export interface FourteenDayTopic {
 
 export interface DailyContentPack {
   date: string;
+  dayLabel?: string;
   theme: string;
   authorHandle: string;
   posts: PublishPostItem[];
@@ -68,8 +73,9 @@ export interface DailyContentPack {
   fourteenDayPlan: FourteenDayTopic[];
 }
 
-export const TODAY_CONTENT_PACK: DailyContentPack = {
+export const DAY1_AI_UNDERSTANDING_PACK: DailyContentPack = {
   date: '2026-12-11',
+  dayLabel: 'Day 1（历史归档）',
   theme: '《AI 到底是如何理解我们说的话的？》',
   authorHandle: '@kiYuanly',
   posts: [
@@ -834,3 +840,15 @@ AI 并不是把废话删掉，而是给上下文里每个词分配权重再融�
     { day: 14, ratioGroup: '个人成长 (20%)', theme: '《14 天冲刺模式完整复盘：真实数据与下周期策略》', keywords: '14 天真实数据复盘、爆款类型提炼、策略迭代' }
   ]
 };
+
+export { DAY2_TRANSFORMER_PACK };
+
+/** 按时间倒序排列的全部每日发布包（默认第一项为今日最新包） */
+export const DAILY_CONTENT_PACKS: DailyContentPack[] = [
+  DAY2_TRANSFORMER_PACK,
+  DAY1_AI_UNDERSTANDING_PACK
+];
+
+/** 保持向后兼容：默认指向最新一日发布包（Day 2） */
+export const TODAY_CONTENT_PACK: DailyContentPack = DAILY_CONTENT_PACKS[0];
+

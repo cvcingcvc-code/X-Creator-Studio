@@ -8,23 +8,41 @@ import {
   AlertTriangle,
   Image as ImageIcon,
   Check,
+  Copy,
   DollarSign,
   Clock,
   Send,
   Upload,
   Edit3,
   Save,
-  Info
+  Info,
+  Layers
 } from 'lucide-react';
-import { BatchCount } from '@/types';
+import { BatchCount, FactoryPlatformMode, PlatformId } from '@/types';
+import {
+  evaluatePlatformReachHealth,
+  PLATFORM_SPECS
+} from '@/lib/platforms/platform-specs';
 
 interface FactoryTabProps {
   creatorHandle: string;
   initialTopic?: string;
 }
 
+const PLATFORM_MODE_OPTIONS: Array<{
+  id: FactoryPlatformMode;
+  label: string;
+  sub: string;
+}> = [
+  { id: 'tri_platform', label: '三平台轮转', sub: 'X + 小红书 + 公众号' },
+  { id: 'x', label: 'X (Twitter)', sub: '4:3 横版短帖' },
+  { id: 'xiaohongshu', label: '小红书', sub: '3:4 竖版收藏流' },
+  { id: 'wechat', label: '微信公众号', sub: '2.35:1 深度长文' }
+];
+
 export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
   const [batchCount, setBatchCount] = useState<BatchCount>(5);
+  const [platformMode, setPlatformMode] = useState<FactoryPlatformMode>('tri_platform');
   const [topic, setTopic] = useState(initialTopic || 'AI 工具落地与独立产品复盘');
   const [generating, setGenerating] = useState(false);
   const [currentBatch, setCurrentBatch] = useState<any>(null);
@@ -33,6 +51,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editDraftText, setEditDraftText] = useState('');
   const [savingItemId, setSavingItemId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialTopic) setTopic(initialTopic);
@@ -47,6 +66,21 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
       .catch(() => {});
   }, [creatorHandle]);
 
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setCopiedId(key);
+    setTimeout(() => setCopiedId(prev => (prev === key ? null : prev)), 2000);
+  };
+
   const startBatch = async () => {
     setGenerating(true);
     try {
@@ -56,6 +90,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
         body: JSON.stringify({
           creatorHandle,
           count: batchCount,
+          platformMode,
           customTopic: topic.trim()
         })
       });
@@ -178,7 +213,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
     reader.readAsDataURL(file);
   };
 
-  const handleConfirmPublish = async (itemId: string) => {
+  const handleConfirmPublish = async (item: any) => {
     if (!currentBatch) return;
     try {
       const res = await fetch(`/api/factory/batch/${currentBatch.id}`, {
@@ -186,7 +221,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'confirm',
-          itemId
+          itemId: item.id
         })
       });
       const data = await res.json();
@@ -194,9 +229,13 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
         setCurrentBatch((prev: any) => ({
           ...prev,
           items: prev.items.map((it: any) =>
-            it.id === itemId ? { ...it, isConfirmed: true, status: 'confirmed' } : it
+            it.id === item.id ? { ...it, isConfirmed: true, status: 'confirmed' } : it
           )
         }));
+
+        if (data.targetPlatform && data.targetPlatform !== 'x' && item.generatedText) {
+          await copyText(item.id, item.generatedText);
+        }
 
         if (data.webIntentUrl) {
           window.open(data.webIntentUrl, '_blank', 'noopener,noreferrer');
@@ -212,14 +251,14 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-white flex items-center gap-2">
+        <h2 className="text-xl font-bold text-white flex flex-wrap items-center gap-2">
           <span>批量图文创作工厂 (Batch Creation Factory)</span>
           <span className="text-xs px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-normal">
-            1 / 5 / 10 / 20 组批次 · 真实网络基底 · 双模型解耦
+            X / 小红书 / 公众号三平台 · 1 / 5 / 10 / 20 组 · 真实网络基底
           </span>
         </h2>
         <p className="text-xs text-slate-400 mt-1">
-          完整流水线：真实搜索 → 知识库匹配 → 选题去重 → 图片设计/人工上传 → 文案生成 → 原创性检测 → 合规审核 → 人工终审 → 导出发布。
+          完整流水线：真实搜索 → 平台适配（4:3 / 3:4 / 2.35:1）→ 选题去重 → 文案生成 → 原创性与合规双审 → 人工终审 → 导出发布。
         </p>
       </div>
 
@@ -232,7 +271,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
               type="text"
               value={topic}
               onChange={e => setTopic(e.target.value)}
-              placeholder="例如：AI 工具工程化落地与踩坑复盘..."
+              placeholder="例如：Transformer 原理与普通人 AI 落地实践..."
               className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500/50 focus:outline-none"
             />
           </div>
@@ -258,6 +297,34 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
           </div>
         </div>
 
+        {/* Target Platform Mode Selector */}
+        <div className="space-y-1.5">
+          <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+            <Layers className="h-3.5 w-3.5 text-cyan-400" />
+            <span>目标发布平台模式：</span>
+          </label>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+            {PLATFORM_MODE_OPTIONS.map(opt => {
+              const active = platformMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPlatformMode(opt.id)}
+                  className={`rounded-xl border px-3 py-2 text-left transition-all ${
+                    active
+                      ? 'border-cyan-500/60 bg-cyan-500/15 text-white'
+                      : 'border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="text-xs font-semibold">{opt.label}</div>
+                  <div className="text-[10px] text-slate-400 mt-0.5">{opt.sub}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="flex flex-col sm:flex-row items-center justify-between border-t border-slate-800/80 pt-4 gap-3">
           <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
             <span className="flex items-center gap-1.5">
@@ -269,7 +336,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
               文字模型：
               {runtime?.textApiConfigured
                 ? `${runtime.textModel}（已配置）`
-                : '未配置 LLM_API_KEY（输出结构化草稿）'}
+                : '未配置 LLM_API_KEY（输出平台结构化草稿）'}
             </span>
             <span className="flex items-center gap-1.5">
               <span
@@ -290,7 +357,13 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
             className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-6 py-2.5 text-xs font-bold text-white shadow-lg shadow-cyan-600/25 hover:from-cyan-500 hover:to-blue-500 transition-all disabled:opacity-50"
           >
             <Play className={`h-4 w-4 ${generating ? 'animate-spin' : ''}`} />
-            <span>{generating ? '流水线正在批量生产与查重...' : `启动批量生成 (${batchCount} 组图文)`}</span>
+            <span>
+              {generating
+                ? '流水线正在批量生产与查重...'
+                : `启动批量生成 (${batchCount} 组 · ${
+                    PLATFORM_MODE_OPTIONS.find(p => p.id === platformMode)?.label
+                  })`}
+            </span>
           </button>
         </div>
       </div>
@@ -357,6 +430,12 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
           {/* Cards for each generated item */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {currentBatch.items.map((item: any, idx: number) => {
+              const platform: PlatformId = item.targetPlatform || 'x';
+              const spec = PLATFORM_SPECS[platform];
+              const health = evaluatePlatformReachHealth({
+                text: item.generatedText,
+                platform
+              });
               const isBlocked = item.complianceStatus === 'BLOCKED';
               const isFlagged = item.complianceStatus === 'FLAGGED' || item.originalityStatus === 'flagged';
               const isEditing = editingItemId === item.id;
@@ -373,11 +452,14 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
                   }`}
                 >
                   <div className="space-y-3">
-                    {/* Header: Sequence & Status Badges */}
+                    {/* Header: Sequence, Platform & Status Badges */}
                     <div className="flex items-center justify-between text-xs gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <span className="rounded-lg bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 px-2 py-0.5 font-mono font-bold shrink-0">
                           #{idx + 1}
+                        </span>
+                        <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold shrink-0 ${spec.badgeClass}`}>
+                          {spec.shortName}
                         </span>
                         <span className="font-semibold text-slate-200 truncate">{item.topic}</span>
                       </div>
@@ -412,9 +494,12 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
                     </div>
 
                     {/* Angle */}
-                    <div className="text-[11px] text-slate-400 bg-slate-900/60 rounded-lg p-2 border border-slate-800/60">
-                      <span className="text-cyan-400 font-medium">切入视角：</span>
-                      {item.angle}
+                    <div className="text-[11px] text-slate-400 bg-slate-900/60 rounded-lg p-2 border border-slate-800/60 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        <span className="text-cyan-400 font-medium">切入视角：</span>
+                        {item.angle}
+                      </span>
+                      <span className="text-[10px] text-slate-500 shrink-0">{spec.imageRatio}</span>
                     </div>
 
                     {/* Text Body (Editable) */}
@@ -444,8 +529,18 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-xl bg-slate-950 p-3 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed border border-slate-900">
+                      <div className="rounded-xl bg-slate-950 p-3 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed border border-slate-900 max-h-64 overflow-y-auto">
                         {item.generatedText}
+                      </div>
+                    )}
+
+                    {/* Platform Reach Hints */}
+                    {health.hints.length > 0 && (
+                      <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5 text-[11px] text-cyan-200/90 space-y-0.5">
+                        <div className="font-semibold text-cyan-300">{spec.shortName} 平台规则体检：</div>
+                        {health.hints.map((h, i) => (
+                          <div key={i}>• {h}</div>
+                        ))}
                       </div>
                     )}
 
@@ -454,7 +549,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
                       <div className="flex items-center justify-between text-[11px] text-slate-400">
                         <span className="flex items-center gap-1 text-blue-400 font-medium">
                           <ImageIcon className="h-3.5 w-3.5" />
-                          视觉配图与素材查重
+                          视觉配图（{spec.imageRatio}）与 dHash 查重
                         </span>
                         <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200 hover:border-cyan-500/40">
                           <Upload className="h-3 w-3 text-cyan-400" />
@@ -470,6 +565,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
 
                       {item.imageUrl ? (
                         <div className="space-y-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={item.imageUrl}
                             alt={item.topic}
@@ -502,7 +598,24 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
 
                   {/* Actions Footer */}
                   <div className="border-t border-slate-800/80 pt-3 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => copyText(item.id, item.generatedText)}
+                        className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1.5 text-xs text-slate-200 hover:text-cyan-300 transition-colors"
+                      >
+                        {copiedId === item.id ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <span>已复制</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>复制</span>
+                          </>
+                        )}
+                      </button>
+
                       <button
                         onClick={() => handleRegenerate(item.id)}
                         disabled={regeneratingId === item.id || currentBatch.status === 'paused'}
@@ -533,7 +646,7 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
                         </span>
                       ) : (
                         <button
-                          onClick={() => handleConfirmPublish(item.id)}
+                          onClick={() => handleConfirmPublish(item)}
                           disabled={isBlocked || currentBatch.status === 'paused'}
                           className={`flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold transition-all shadow-md ${
                             isBlocked || currentBatch.status === 'paused'
@@ -542,7 +655,11 @@ export function FactoryTab({ creatorHandle, initialTopic }: FactoryTabProps) {
                           }`}
                         >
                           <Send className="h-3.5 w-3.5" />
-                          <span>人工确认并导出发推</span>
+                          <span>
+                            {platform === 'x'
+                              ? '人工确认并导出发推'
+                              : `确认并打开${spec.shortName}`}
+                          </span>
                         </button>
                       )}
                     </div>

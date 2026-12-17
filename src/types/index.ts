@@ -147,10 +147,12 @@ export interface ComplianceAuditResult {
 
 // 7. 批量图文创作工厂
 export type BatchCount = 1 | 5 | 10 | 20;
+export type FactoryPlatformMode = PlatformId | 'tri_platform';
 
 export interface GenerationItem {
   id: string;
   batchId: string;
+  targetPlatform?: PlatformId;
   topic: string;
   angle: string;
   imagePrompt: string;
@@ -175,6 +177,7 @@ export interface CreationBatch {
   id: string;
   creatorHandle: string;
   batchCount: BatchCount;
+  platformMode?: FactoryPlatformMode;
   status: 'pending' | 'running' | 'completed' | 'paused' | 'failed';
   progress: number;
   textModel: string;

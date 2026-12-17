@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const mode = GrowthPlaybookService.getOperationMode(handle);
   const daily = GrowthPlaybookService.getDailyGrowth(handle);
   const targets = GrowthPlaybookService.listReplyTargets(handle);
-  const metrics = GrowthPlaybookService.listDailyMetrics(handle, 30);
+  const metrics = GrowthPlaybookService.listDailyMetrics(handle, 90);
   const review = GrowthPlaybookService.getReviewSummary(handle);
 
   return NextResponse.json({ daily, targets, mode, metrics, review });
@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'save_metrics') {
       const log = GrowthPlaybookService.upsertDailyMetrics(creatorHandle, body.metrics || body);
-      const metrics = GrowthPlaybookService.listDailyMetrics(creatorHandle, 30);
+      const metrics = GrowthPlaybookService.listDailyMetrics(creatorHandle, 90);
       const review = GrowthPlaybookService.getReviewSummary(creatorHandle);
       return NextResponse.json({ success: true, log, metrics, review });
     }
