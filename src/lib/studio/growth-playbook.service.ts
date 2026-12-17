@@ -1,5 +1,9 @@
 import { getDb } from '@/lib/db/client';
-import { StudioGoalType } from '@/types';
+import { PlatformId, StudioGoalType } from '@/types';
+import {
+  evaluatePlatformReachHealth,
+  inferPlatformFromGoal
+} from '@/lib/platforms/platform-specs';
 
 export type OperationModeType = 'steady' | 'sprint' | 'custom';
 
@@ -67,6 +71,7 @@ export interface DailyGrowthSnapshot {
   mainPosts: { done: number; target: number };
   valueReplies: { done: number; target: number };
   xhsRepurposed: { done: number; target: number };
+  wechatPublished: { done: number; target: number };
   unfollowed: { done: number; target: number; safeMax: number; warning?: string };
 }
 
@@ -80,16 +85,23 @@ export interface ReplyTargetAccount {
 }
 
 export interface ReachHealthCheck {
+  platform?: PlatformId;
   level: 'good' | 'warn';
   hints: string[];
 }
 
-export type GrowthMetricKey = 'mainPosts' | 'valueReplies' | 'xhsRepurposed' | 'unfollowed';
+export type GrowthMetricKey =
+  | 'mainPosts'
+  | 'valueReplies'
+  | 'xhsRepurposed'
+  | 'wechatPublished'
+  | 'unfollowed';
 
 const METRIC_COLUMN_MAP: Record<GrowthMetricKey, string> = {
   mainPosts: 'main_posts_done',
   valueReplies: 'value_replies_done',
   xhsRepurposed: 'xhs_repurposed_done',
+  wechatPublished: 'wechat_published_done',
   unfollowed: 'unfollowed_count'
 };
 
@@ -111,8 +123,8 @@ export class GrowthPlaybookService {
     db.prepare(`
       INSERT INTO daily_growth_logs (
         id, creator_handle, log_date, main_posts_done, value_replies_done,
-        xhs_repurposed_done, unfollowed_count, updated_at
-      ) VALUES (?, ?, ?, 0, 0, 0, 0, ?)
+        xhs_repurposed_done, wechat_published_done, unfollowed_count, updated_at
+      ) VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?)
     `).run(id, creatorHandle, logDate, now);
 
     return db
@@ -121,7 +133,7 @@ export class GrowthPlaybookService {
   }
 
   /**
-   * 获取今日实战曝光增长进度（自动合并 studio_drafts 今日发布数与手动打卡数）
+   * 获取今日实战曝光增长进度（自动合并 studio_drafts 今日发布数与手动打卡数，覆盖 X / 小红书 / 公众号）
    */
   public static getDailyGrowth(creatorHandle: string): DailyGrowthSnapshot {
     const db = getDb();
@@ -131,7 +143,8 @@ export class GrowthPlaybookService {
     const draftMainPosts = (db.prepare(`
       SELECT count(*) as c FROM studio_drafts
       WHERE creator_handle = ? AND status = 'published'
-        AND goal_type NOT IN ('reply_value', 'xhs_repurpose')
+        AND COALESCE(target_platform, 'x') = 'x'
+        AND goal_type NOT IN ('reply_value', 'xhs_repurpose', 'wechat_deep')
         AND published_at LIKE ?
     `).get(creatorHandle, `${today}%`) as { c: number }).c;
 
@@ -145,7 +158,14 @@ export class GrowthPlaybookService {
     const draftXhs = (db.prepare(`
       SELECT count(*) as c FROM studio_drafts
       WHERE creator_handle = ? AND status IN ('copied', 'published')
-        AND goal_type = 'xhs_repurpose'
+        AND (goal_type = 'xhs_repurpose' OR target_platform = 'xiaohongshu')
+        AND updated_at LIKE ?
+    `).get(creatorHandle, `${today}%`) as { c: number }).c;
+
+    const draftWechat = (db.prepare(`
+      SELECT count(*) as c FROM studio_drafts
+      WHERE creator_handle = ? AND status IN ('copied', 'published')
+        AND (goal_type = 'wechat_deep' OR target_platform = 'wechat')
         AND updated_at LIKE ?
     `).get(creatorHandle, `${today}%`) as { c: number }).c;
 
@@ -166,6 +186,10 @@ export class GrowthPlaybookService {
       },
       xhsRepurposed: {
         done: Math.max(Number(row.xhs_repurposed_done || 0), Number(draftXhs || 0)),
+        target: 1
+      },
+      wechatPublished: {
+        done: Math.max(Number(row.wechat_published_done || 0), Number(draftWechat || 0)),
         target: 1
       },
       unfollowed: {
@@ -638,41 +662,27 @@ export class GrowthPlaybookService {
   }
 
   /**
-   * X 曝光质量体检仪：基于真实运营诊断规则评估单条草稿的曝光友好度
+   * 多平台曝光质量体检仪：基于 X / 小红书 / 微信公众号各自规则评估草稿健康度
    */
-  public static evaluateDraftReachHealth(text: string, goalType: StudioGoalType): ReachHealthCheck {
-    const clean = text.trim();
-    const hints: string[] = [];
-
-    if (goalType === 'reply_value') {
-      if (clean.length < 35) {
-        hints.push(`当前仅 ${clean.length} 字，偏短易被判为低价值水评，建议扩写至 45–95 字并补充实战细节。`);
-      }
-      if (clean.length > 160) {
-        hints.push('评论偏长，建议精简在 45–110 字内，前两句直接给信息增量。');
-      }
-      if (!/[？?]/.test(clean) && !/(踩坑|数据|测试|成本|对比|实战|实测)/.test(clean)) {
-        hints.push('建议补充 1 个自己的实战细节或结尾轻提问，更容易吸引大 V 互动与主页点击。');
-      }
-      return { level: hints.length > 0 ? 'warn' : 'good', hints };
-    }
-
-    if (goalType !== 'xhs_repurpose') {
-      if (/(?:https?:\/\/|t\.me\/)/i.test(clean)) {
-        hints.push('主帖含外部链接会触发 X 算法降权，建议把外链/群链移至评论区首评。');
-      }
-      const tags = clean.match(/#[\w\u4e00-\u9fa5]+/g) || [];
-      if (tags.length > 2) {
-        hints.push(`当前包含 ${tags.length} 个 #标签，建议精简至 0–2 个以防被降权。`);
-      }
-      if (!/[？?]/.test(clean)) {
-        hints.push('结尾缺少互动问句，建议加一句具体提问“递话筒”拉高评论率。');
-      }
-      if (clean.length < 40) {
-        hints.push('主帖内容偏短，避免发无信息量的预告帖或碎碎念。');
-      }
-    }
-
-    return { level: hints.length > 0 ? 'warn' : 'good', hints };
+  public static evaluateDraftReachHealth(
+    text: string,
+    goalType: StudioGoalType,
+    platform?: PlatformId,
+    title?: string,
+    tags?: string[]
+  ): ReachHealthCheck {
+    const resolvedPlatform = inferPlatformFromGoal(goalType, platform);
+    const res = evaluatePlatformReachHealth({
+      text,
+      platform: resolvedPlatform,
+      goalType,
+      title,
+      tags
+    });
+    return {
+      platform: res.platform,
+      level: res.level,
+      hints: res.hints
+    };
   }
 }

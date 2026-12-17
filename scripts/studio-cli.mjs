@@ -52,8 +52,8 @@ function printUsage() {
   manifest                                     获取服务端能力清单与运行状态
   status                                       查看今日创作台摘要与每日增长进度
   import-hotspot --text "..." [--source "..."] 导入热点到工作台
-  prompt --text "..." [--goal exposure]        免 Key 生成融合风格与防重的专属 Prompt
-  generate --text "..." [--goal exposure] [--count 3]  直接生成风格草稿并写入待发文案池
+  prompt --text "..." [--goal tri_platform_sync|exposure|xhs_repurpose|wechat_deep] [--platform x|xiaohongshu|wechat]
+  generate --text "..." [--goal tri_platform_sync|exposure|xhs_repurpose|wechat_deep] [--platform x|xiaohongshu|wechat] [--count 3]
   audit --text "..."                           同时执行原创性检测 + 合规引擎体检
   search --q "..." [--limit 10]                运行真实联网情报雷达
 `);
@@ -155,6 +155,7 @@ async function main() {
           creatorHandle: handle,
           hotspotText,
           hotspotTitle: flags.title ? String(flags.title) : undefined,
+          targetPlatform: flags.platform ? String(flags.platform) : undefined,
           goalType: String(flags.goal || 'exposure'),
           goalDetail: flags.detail ? String(flags.detail) : ''
         })
@@ -175,6 +176,7 @@ async function main() {
           creatorHandle: handle,
           hotspotText,
           hotspotTitle: flags.title ? String(flags.title) : undefined,
+          targetPlatform: flags.platform ? String(flags.platform) : undefined,
           goalType: String(flags.goal || 'exposure'),
           goalDetail: flags.detail ? String(flags.detail) : '',
           count: Number(flags.count || 3)

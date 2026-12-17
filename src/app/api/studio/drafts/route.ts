@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { StudioDeskService } from '@/lib/studio/studio-desk.service';
 import { enforceApiGuard } from '@/lib/security/api-guard';
+import { PlatformId } from '@/types';
 
 export async function GET(req: NextRequest) {
   const blocked = enforceApiGuard(req, { passcodeOnly: true });
@@ -9,8 +10,13 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const handle = searchParams.get('handle') || '@creator';
   const filter = searchParams.get('status') as 'ready' | 'published' | null;
+  const rawPlatform = searchParams.get('platform');
+  const platform =
+    rawPlatform && ['x', 'xiaohongshu', 'wechat'].includes(rawPlatform)
+      ? (rawPlatform as PlatformId)
+      : undefined;
 
-  const drafts = StudioDeskService.listDrafts(handle, filter || undefined);
+  const drafts = StudioDeskService.listDrafts(handle, filter || undefined, platform);
   const summary = StudioDeskService.getSummary(handle);
 
   return NextResponse.json({ drafts, summary });
@@ -32,6 +38,8 @@ export async function PATCH(req: NextRequest) {
     const updated =
       action === 'edit'
         ? await StudioDeskService.updateDraft(draftId, {
+            title: body.title,
+            tags: Array.isArray(body.tags) ? body.tags : undefined,
             mainText: body.mainText,
             firstComment: body.firstComment
           })

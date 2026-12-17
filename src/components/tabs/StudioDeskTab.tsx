@@ -26,9 +26,17 @@ import {
   BookMarked,
   ExternalLink,
   UserPlus,
-  Users
+  Users,
+  Layers,
+  FileText
 } from 'lucide-react';
-import { StudioGoalType } from '@/types';
+import { PlatformId, StudioGoalType } from '@/types';
+import {
+  evaluatePlatformReachHealth,
+  inferPlatformFromGoal,
+  PLATFORM_ORDER,
+  PLATFORM_SPECS
+} from '@/lib/platforms/platform-specs';
 
 interface StudioDeskTabProps {
   creatorHandle: string;
@@ -40,14 +48,67 @@ const GOAL_CARDS: Array<{
   id: StudioGoalType;
   label: string;
   desc: string;
+  platformBadge: string;
   icon: any;
+  highlight?: boolean;
 }> = [
-  { id: 'exposure', label: '增加曝光', desc: '实战锐评强钩子、零外链', icon: TrendingUp },
-  { id: 'engagement', label: '引导互动', desc: '拉高评论回复与真实讨论', icon: MessageSquare },
-  { id: 'reply_value', label: '大 V 价值热评', desc: '45-95字增量评、拒水评', icon: MessageSquarePlus },
-  { id: 'xhs_repurpose', label: '小红书科普分流', desc: '硬核科普转小红书收藏流', icon: BookMarked },
-  { id: 'app_validation', label: '做 APP 蓄水', desc: '试探痛点、攒种子用户', icon: Smartphone },
-  { id: 'custom', label: '自定义目标', desc: '输入本次特定目的', icon: Edit3 }
+  {
+    id: 'tri_platform_sync',
+    label: '三平台一源多发',
+    desc: '一次同步产出 X + 小红书 + 公众号',
+    platformBadge: '三平台同步',
+    icon: Layers,
+    highlight: true
+  },
+  {
+    id: 'exposure',
+    label: 'X 增加曝光',
+    desc: '实战锐评强钩子、零外链',
+    platformBadge: 'X',
+    icon: TrendingUp
+  },
+  {
+    id: 'engagement',
+    label: 'X 引导互动',
+    desc: '拉高评论回复与真实讨论',
+    platformBadge: 'X',
+    icon: MessageSquare
+  },
+  {
+    id: 'reply_value',
+    label: 'X 大 V 价值热评',
+    desc: '45-95字增量评、拒水评',
+    platformBadge: 'X',
+    icon: MessageSquarePlus
+  },
+  {
+    id: 'xhs_repurpose',
+    label: '小红书科普图文',
+    desc: '≤20字标题 + 3:4分镜 + 清单',
+    platformBadge: '小红书',
+    icon: BookMarked
+  },
+  {
+    id: 'wechat_deep',
+    label: '公众号深度长文',
+    desc: '搜一搜标题 + 摘要 + 结构化长文',
+    platformBadge: '公众号',
+    icon: FileText
+  },
+  {
+    id: 'app_validation',
+    label: '做 APP 蓄水',
+    desc: '试探痛点、攒种子用户',
+    platformBadge: 'X',
+    icon: Smartphone
+  },
+  {
+    id: 'custom',
+    label: '自定义目标',
+    desc: '按下方自选平台定制表达',
+    platformBadge: '自选',
+    icon: Edit3
+  }
 ];
 
 async function copyTextSafely(text: string): Promise<boolean> {
@@ -73,33 +134,6 @@ async function copyTextSafely(text: string): Promise<boolean> {
   }
 }
 
-function evaluateReachHints(text: string, goalType: StudioGoalType): string[] {
-  const clean = (text || '').trim();
-  const hints: string[] = [];
-  if (goalType === 'reply_value') {
-    if (clean.length < 35) {
-      hints.push(`仅 ${clean.length} 字，偏短易成水评，建议扩写至 45–95 字并补充实战细节`);
-    }
-    if (!/[？?]/.test(clean) && !/(踩坑|数据|测试|成本|对比|实战|实测)/.test(clean)) {
-      hints.push('建议补充 1 个实战细节或结尾轻提问，更容易吸引主页点击');
-    }
-    return hints;
-  }
-  if (goalType !== 'xhs_repurpose') {
-    if (/(?:https?:\/\/|t\.me\/)/i.test(clean)) {
-      hints.push('主帖含外链会触发 X 算法降权，建议移至评论区首评');
-    }
-    const tags = clean.match(/#[\w\u4e00-\u9fa5]+/g) || [];
-    if (tags.length > 2) {
-      hints.push(`包含 ${tags.length} 个 #标签，建议精简至 0–2 个`);
-    }
-    if (!/[？?]/.test(clean)) {
-      hints.push('结尾缺少互动问句，建议加一句开放提问“递话筒”拉高回复率');
-    }
-  }
-  return hints;
-}
-
 export function StudioDeskTab({
   creatorHandle,
   onGoToKnowledge,
@@ -114,6 +148,7 @@ export function StudioDeskTab({
   const [hotspots, setHotspots] = useState<any[]>([]);
   const [drafts, setDrafts] = useState<any[]>([]);
   const [draftView, setDraftView] = useState<'ready' | 'published'>('ready');
+  const [platformFilter, setPlatformFilter] = useState<'all' | PlatformId>('all');
 
   // 热点导入
   const [importText, setImportText] = useState('');
@@ -124,7 +159,8 @@ export function StudioDeskTab({
   // 目标与生成
   const [selectedHotspotId, setSelectedHotspotId] = useState<string | null>(null);
   const [quickIdeaText, setQuickIdeaText] = useState('');
-  const [goalType, setGoalType] = useState<StudioGoalType>('engagement');
+  const [goalType, setGoalType] = useState<StudioGoalType>('tri_platform_sync');
+  const [customPlatform, setCustomPlatform] = useState<PlatformId>('x');
   const [goalDetail, setGoalDetail] = useState('');
   const [generating, setGenerating] = useState(false);
   const [genNotice, setGenNotice] = useState<string | null>(null);
@@ -132,11 +168,13 @@ export function StudioDeskTab({
 
   // 复制提示状态
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedTitleId, setCopiedTitleId] = useState<string | null>(null);
   const [copiedCommentId, setCopiedCommentId] = useState<string | null>(null);
   const [copiedGpt, setCopiedGpt] = useState(false);
 
   // 草稿在线编辑状态
   const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
   const [editMainText, setEditMainText] = useState('');
   const [editFirstComment, setEditFirstComment] = useState('');
   const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
@@ -164,7 +202,7 @@ export function StudioDeskTab({
   };
 
   const handleCheckin = async (
-    metric: 'mainPosts' | 'valueReplies' | 'xhsRepurposed' | 'unfollowed',
+    metric: 'mainPosts' | 'valueReplies' | 'xhsRepurposed' | 'wechatPublished' | 'unfollowed',
     delta: number
   ) => {
     try {
@@ -219,7 +257,7 @@ export function StudioDeskTab({
     const selected = hotspots.find(h => h.id === selectedHotspotId);
     const useText = quickIdeaText.trim() || selected?.content || '';
     if (!useText) {
-      alert('请先在上方选中一条热点，或在输入框粘贴大 V 原帖/想法后再复制专属 Prompt');
+      alert('请先在上方选中一条热点，或在输入框粘贴素材/大 V 原帖后再复制专属 Prompt');
       return;
     }
     try {
@@ -230,6 +268,7 @@ export function StudioDeskTab({
           creatorHandle,
           hotspotTitle: quickIdeaText.trim() ? undefined : selected?.title,
           hotspotText: useText,
+          targetPlatform: goalType === 'custom' ? customPlatform : undefined,
           goalType,
           goalDetail: goalDetail.trim()
         })
@@ -250,6 +289,7 @@ export function StudioDeskTab({
 
   useEffect(() => {
     loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [creatorHandle]);
 
   const handleImportHotspots = async () => {
@@ -298,7 +338,7 @@ export function StudioDeskTab({
     const selected = hotspots.find(h => h.id === selectedHotspotId);
     const useText = quickIdeaText.trim() || selected?.content || '';
     if (!useText) {
-      alert('请先在左侧选中一条已导入的热点，或直接输入一条临时想法/热点');
+      alert('请先在左侧选中一条已导入的热点，或直接输入一条临时想法/知识点');
       return;
     }
 
@@ -313,6 +353,7 @@ export function StudioDeskTab({
           hotspotId: quickIdeaText.trim() ? undefined : selected?.id,
           hotspotTitle: quickIdeaText.trim() ? undefined : selected?.title,
           hotspotText: useText,
+          targetPlatform: goalType === 'custom' ? customPlatform : undefined,
           goalType,
           goalDetail: goalDetail.trim(),
           count: 3
@@ -323,6 +364,9 @@ export function StudioDeskTab({
         setGenNotice(data.notice || null);
         setGptPrompt(data.gptBridgePrompt || null);
         setDraftView('ready');
+        if (goalType === 'tri_platform_sync') {
+          setPlatformFilter('all');
+        }
         await loadAll();
       } else {
         alert(`生成失败：${data.error}`);
@@ -334,7 +378,8 @@ export function StudioDeskTab({
     }
   };
 
-  const handleCopyDraft = async (draft: any, openX = false) => {
+  const handleCopyDraft = async (draft: any, openPlatform = false) => {
+    const platform: PlatformId = draft.targetPlatform || inferPlatformFromGoal(draft.goalType);
     const ok = await copyTextSafely(draft.mainText);
     if (ok) {
       setCopiedId(draft.id);
@@ -348,12 +393,21 @@ export function StudioDeskTab({
     });
     loadAll();
 
-    if (openX) {
-      window.open(
-        `https://x.com/intent/tweet?text=${encodeURIComponent(draft.mainText)}`,
-        '_blank',
-        'noopener,noreferrer'
-      );
+    if (openPlatform) {
+      const targetUrl =
+        platform === 'x'
+          ? `https://x.com/intent/tweet?text=${encodeURIComponent(draft.mainText)}`
+          : PLATFORM_SPECS[platform].publishUrl;
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleCopyTitle = async (draft: any) => {
+    if (!draft.title) return;
+    const ok = await copyTextSafely(draft.title);
+    if (ok) {
+      setCopiedTitleId(draft.id);
+      setTimeout(() => setCopiedTitleId(prev => (prev === draft.id ? null : prev)), 2000);
     }
   };
 
@@ -396,13 +450,14 @@ export function StudioDeskTab({
 
   const handleStartEdit = (draft: any) => {
     setEditingDraftId(draft.id);
+    setEditTitle(draft.title || '');
     setEditMainText(draft.mainText || '');
     setEditFirstComment(draft.firstComment || '');
   };
 
   const handleSaveEdit = async (draftId: string) => {
     if (!editMainText.trim()) {
-      alert('推文正文不能为空');
+      alert('正文不能为空');
       return;
     }
     setSavingDraftId(draftId);
@@ -413,6 +468,7 @@ export function StudioDeskTab({
         body: JSON.stringify({
           draftId,
           action: 'edit',
+          title: editTitle,
           mainText: editMainText,
           firstComment: editFirstComment
         })
@@ -436,9 +492,25 @@ export function StudioDeskTab({
     loadAll();
   };
 
-  const visibleDrafts = drafts.filter(d =>
+  const statusFilteredDrafts = drafts.filter(d =>
     draftView === 'published' ? d.status === 'published' : d.status !== 'published'
   );
+
+  const visibleDrafts = statusFilteredDrafts.filter(d => {
+    if (platformFilter === 'all') return true;
+    const p: PlatformId = d.targetPlatform || inferPlatformFromGoal(d.goalType);
+    return p === platformFilter;
+  });
+
+  const platformCounts: Record<PlatformId, number> = {
+    x: statusFilteredDrafts.filter(d => (d.targetPlatform || inferPlatformFromGoal(d.goalType)) === 'x').length,
+    xiaohongshu: statusFilteredDrafts.filter(
+      d => (d.targetPlatform || inferPlatformFromGoal(d.goalType)) === 'xiaohongshu'
+    ).length,
+    wechat: statusFilteredDrafts.filter(
+      d => (d.targetPlatform || inferPlatformFromGoal(d.goalType)) === 'wechat'
+    ).length
+  };
 
   return (
     <div className="space-y-5">
@@ -478,7 +550,7 @@ export function StudioDeskTab({
 
         <div className="frost-card rounded-2xl p-3.5 border border-slate-800 flex items-center justify-between">
           <div>
-            <div className="text-[11px] text-slate-400">待发文案池</div>
+            <div className="text-[11px] text-slate-400">三平台待发文案池</div>
             <div className="text-base font-mono font-bold text-cyan-300">
               {summary?.readyDraftsCount || 0} 条
             </div>
@@ -528,7 +600,7 @@ export function StudioDeskTab({
                     ? '黄金发布窗口'
                     : summary.cadence.status === 'cooldown'
                     ? `冷却中 · 建议间隔 ${summary.cadence.cooldownHours}h`
-                    : '今日主帖已达建议上限'}
+                    : '今日 X 主帖已达建议上限'}
                 </span>
               </div>
               <p className="text-[11px] opacity-90 leading-relaxed">{summary.cadence.advice}</p>
@@ -536,32 +608,39 @@ export function StudioDeskTab({
           </div>
 
           {summary.cadence.status !== 'ready' && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setGoalType('reply_value')}
                 className="rounded-xl border border-cyan-500/35 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 transition-colors"
               >
-                切至大 V 价值热评 →
+                大 V 价值热评 →
               </button>
               <button
                 type="button"
                 onClick={() => setGoalType('xhs_repurpose')}
-                className="rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-1.5 text-[11px] text-slate-200 hover:text-white transition-colors"
+                className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200 hover:bg-rose-500/20 transition-colors"
               >
-                转小红书科普
+                转小红书
+              </button>
+              <button
+                type="button"
+                onClick={() => setGoalType('wechat_deep')}
+                className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-[11px] text-emerald-200 hover:bg-emerald-500/20 transition-colors"
+              >
+                沉淀公众号
               </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Daily Growth Action Playbook (4 KPI Check-in Cards) */}
+      {/* Daily Growth Action Playbook (5 KPI Check-in Cards across X + XHS + WeChat) */}
       {dailyGrowth && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-slate-400">今日高质量 X 主帖</span>
+              <span className="text-slate-400">今日 X 主帖</span>
               <span className="font-mono font-bold text-cyan-300">
                 {dailyGrowth.mainPosts.done} / {dailyGrowth.mainPosts.target}
               </span>
@@ -576,7 +655,7 @@ export function StudioDeskTab({
                 }}
               />
             </div>
-            <div className="text-[10px] text-slate-500">每天 1–2 条实战/锐评，严禁刷屏</div>
+            <div className="text-[10px] text-slate-500">实战锐评 + 一图看懂</div>
           </div>
 
           <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
@@ -590,7 +669,6 @@ export function StudioDeskTab({
                   type="button"
                   onClick={() => handleCheckin('valueReplies', 1)}
                   className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/25"
-                  title="完成 1 条高价值大 V 热评"
                 >
                   +1
                 </button>
@@ -600,24 +678,24 @@ export function StudioDeskTab({
               <div
                 className="h-full bg-emerald-500 rounded-full"
                 style={{
-                  width: `${Math.min(100, (dailyGrowth.valueReplies.done / dailyGrowth.valueReplies.target) * 100)}%`
+                  width: `${Math.min(100, (dailyGrowth.valueReplies.done / Math.max(dailyGrowth.valueReplies.target, 1)) * 100)}%`
                 }}
               />
             </div>
-            <div className="text-[10px] text-slate-500">蓝标最强公域杠杆，每条 45–95 字</div>
+            <div className="text-[10px] text-slate-500">每条 45–95 字增量回复</div>
           </div>
 
           <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-slate-400">小红书科普分流</span>
+              <span className="text-slate-400">小红书图文同步</span>
               <div className="flex items-center gap-1.5">
-                <span className="font-mono font-bold text-blue-300">
+                <span className="font-mono font-bold text-rose-300">
                   {dailyGrowth.xhsRepurposed.done} / {dailyGrowth.xhsRepurposed.target}
                 </span>
                 <button
                   type="button"
                   onClick={() => handleCheckin('xhsRepurposed', 1)}
-                  className="rounded bg-blue-500/15 border border-blue-500/30 px-1.5 py-0.5 text-[10px] text-blue-300 hover:bg-blue-500/25"
+                  className="rounded bg-rose-500/15 border border-rose-500/30 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/25"
                 >
                   +1
                 </button>
@@ -625,13 +703,43 @@ export function StudioDeskTab({
             </div>
             <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
               <div
-                className="h-full bg-blue-500 rounded-full"
+                className="h-full bg-rose-500 rounded-full"
                 style={{
                   width: `${Math.min(100, (dailyGrowth.xhsRepurposed.done / dailyGrowth.xhsRepurposed.target) * 100)}%`
                 }}
               />
             </div>
-            <div className="text-[10px] text-slate-500">把硬核科普图沉淀到小红书收藏流</div>
+            <div className="text-[10px] text-slate-500">3:4 收藏流科普对比卡</div>
+          </div>
+
+          <div className="frost-card rounded-2xl p-3 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">公众号深度沉淀</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono font-bold text-emerald-300">
+                  {dailyGrowth.wechatPublished?.done ?? 0} / {dailyGrowth.wechatPublished?.target ?? 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCheckin('wechatPublished', 1)}
+                  className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/25"
+                >
+                  +1
+                </button>
+              </div>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 rounded-full"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    ((dailyGrowth.wechatPublished?.done ?? 0) / (dailyGrowth.wechatPublished?.target ?? 1)) * 100
+                  )}%`
+                }}
+              />
+            </div>
+            <div className="text-[10px] text-slate-500">搜一搜长尾 + 商业信任</div>
           </div>
 
           <div
@@ -670,7 +778,7 @@ export function StudioDeskTab({
               />
             </div>
             <div className={`text-[10px] ${dailyGrowth.unfollowed.warning ? 'text-rose-300 font-semibold' : 'text-slate-500'}`}>
-              {dailyGrowth.unfollowed.warning || '每日温和清理 30 个无效互关（上限 45）'}
+              {dailyGrowth.unfollowed.warning || '每日温和清理 ≤ 45 人'}
             </div>
           </div>
         </div>
@@ -678,14 +786,14 @@ export function StudioDeskTab({
 
       {/* Main 2-column workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT COLUMN (5 cols): Import Hotspots + Pick Goal + Generate */}
+        {/* LEFT COLUMN (5 cols): Import Hotspots + Pick Goal/Platform + Generate */}
         <div className="lg:col-span-5 space-y-4">
           {/* 1. 人工/他人热点一键导入 */}
           <div className="frost-card rounded-2xl p-4 border border-slate-800 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
                 <Flame className="h-4 w-4 text-orange-400" />
-                <span>① 一键导入热点（他人搜集 / Grok 总结）</span>
+                <span>① 一键导入素材/热点（一次输入，三平台复用）</span>
               </h3>
             </div>
 
@@ -693,7 +801,7 @@ export function StudioDeskTab({
               rows={4}
               value={importText}
               onChange={e => setImportText(e.target.value)}
-              placeholder="直接粘贴同事或 Grok 搜集好的热点文字；一次导入多条可用 --- 分隔..."
+              placeholder="直接粘贴热点、知识点或大 V 观点；一次导入多条可用 --- 分隔..."
               className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none leading-relaxed"
             />
 
@@ -711,7 +819,7 @@ export function StudioDeskTab({
                 className="flex items-center gap-1 rounded-xl bg-slate-800 border border-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-40 transition-colors"
               >
                 <Plus className="h-3.5 w-3.5 text-cyan-400" />
-                <span>{importing ? '导入中...' : '入库热点'}</span>
+                <span>{importing ? '导入中...' : '入库素材'}</span>
               </button>
             </div>
 
@@ -721,11 +829,10 @@ export function StudioDeskTab({
               </div>
             )}
 
-            {/* Imported hotspot list */}
             {hotspots.length > 0 && (
               <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1 pt-1 border-t border-slate-800/70">
                 <div className="text-[11px] text-slate-400">
-                  点击选中一条热点用于创作（共 {hotspots.length} 条）：
+                  点击选中一条素材用于创作（共 {hotspots.length} 条）：
                 </div>
                 {hotspots.map(hs => {
                   const isSelected = selectedHotspotId === hs.id;
@@ -774,11 +881,11 @@ export function StudioDeskTab({
             )}
           </div>
 
-          {/* 2. 选定运营目标并生成 */}
+          {/* 2. 选择同步模式或单平台目标并生成 */}
           <div className="frost-card rounded-2xl p-4 border border-slate-800 space-y-3.5">
             <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
               <Target className="h-4 w-4 text-cyan-400" />
-              <span>② 选择本次目标并生成风格文案</span>
+              <span>② 选择三平台同步或单平台精作</span>
             </h3>
 
             <div className="grid grid-cols-2 gap-2">
@@ -791,14 +898,23 @@ export function StudioDeskTab({
                     type="button"
                     onClick={() => setGoalType(g.id)}
                     className={`rounded-xl border p-2.5 text-left transition-all ${
+                      g.highlight ? 'col-span-2' : ''
+                    } ${
                       active
-                        ? 'border-cyan-500/60 bg-cyan-500/15 text-white'
+                        ? g.highlight
+                          ? 'border-cyan-400/70 bg-gradient-to-r from-cyan-500/20 via-rose-500/10 to-emerald-500/20 text-white'
+                          : 'border-cyan-500/60 bg-cyan-500/15 text-white'
                         : 'border-slate-800 bg-slate-900/50 text-slate-300 hover:border-slate-700'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-xs font-semibold">
-                      <Icon className={`h-3.5 w-3.5 ${active ? 'text-cyan-400' : 'text-slate-400'}`} />
-                      <span>{g.label}</span>
+                    <div className="flex items-center justify-between gap-1.5 text-xs font-semibold">
+                      <span className="flex items-center gap-1.5">
+                        <Icon className={`h-3.5 w-3.5 ${active ? 'text-cyan-300' : 'text-slate-400'}`} />
+                        <span>{g.label}</span>
+                      </span>
+                      <span className="rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] text-slate-300">
+                        {g.platformBadge}
+                      </span>
                     </div>
                     <div className="text-[10px] text-slate-400 mt-0.5">{g.desc}</div>
                   </button>
@@ -806,15 +922,39 @@ export function StudioDeskTab({
               })}
             </div>
 
+            {goalType === 'custom' && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-slate-400">目标平台：</span>
+                {PLATFORM_ORDER.map(pid => (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => setCustomPlatform(pid)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                      customPlatform === pid
+                        ? PLATFORM_SPECS[pid].badgeClass
+                        : 'border-slate-800 bg-slate-950 text-slate-400'
+                    }`}
+                  >
+                    {PLATFORM_SPECS[pid].shortName}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <input
               type="text"
               value={goalDetail}
               onChange={e => setGoalDetail(e.target.value)}
               placeholder={
-                goalType === 'reply_value'
-                  ? '补充你的实战经历/数据点（可选，系统将融入 45-95 字高价值评论）'
+                goalType === 'tri_platform_sync'
+                  ? '补充想强调的真实案例、痛点或目标受众（将同步融入 X / 小红书 / 公众号）'
+                  : goalType === 'reply_value'
+                  ? '补充你的实战经历/数据点（可选，将融入 45-95 字高价值评论）'
                   : goalType === 'xhs_repurpose'
                   ? '补充小红书目标人群或想突出的省钱/避坑点（可选）'
+                  : goalType === 'wechat_deep'
+                  ? '补充希望展开的案例、搜一搜关键词或文末引导方向（可选）'
                   : goalType === 'app_validation'
                   ? '补充 APP 方向（可选，如：帮独立开发者做内容防重的小工具）'
                   : '补充本次具体目标或想引导的观点（可选）'
@@ -827,11 +967,15 @@ export function StudioDeskTab({
               value={quickIdeaText}
               onChange={e => setQuickIdeaText(e.target.value)}
               placeholder={
-                goalType === 'reply_value'
+                goalType === 'tri_platform_sync'
+                  ? '直接粘贴 1 条核心素材或知识点，一键产出 X + 小红书 + 公众号三套原生文案...'
+                  : goalType === 'reply_value'
                   ? '直接粘贴大 V 刚发 30 分钟内的热帖原文，一键生成 3 条 45-95 字高价值评论...'
                   : goalType === 'xhs_repurpose'
-                  ? '直接粘贴你想转去小红书的 X 科普原帖或知识点...'
-                  : '或者不选上方热点，直接在这里输入一句临时想法...'
+                  ? '直接粘贴你想转成小红书图文笔记的原帖或知识点...'
+                  : goalType === 'wechat_deep'
+                  ? '直接粘贴想扩写沉淀成微信公众号长文的主题或大纲...'
+                  : '或者不选上方素材，直接在这里输入一句临时想法...'
               }
               className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
             />
@@ -842,7 +986,13 @@ export function StudioDeskTab({
               className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 py-2.5 text-xs font-bold text-white shadow-lg shadow-cyan-600/20 hover:from-cyan-500 hover:to-blue-500 transition-all disabled:opacity-50"
             >
               <Sparkles className={`h-4 w-4 ${generating ? 'animate-spin' : ''}`} />
-              <span>{generating ? '正在结合历史风格与防重规则创作...' : '生成 3 版待发文案'}</span>
+              <span>
+                {generating
+                  ? '正在结合历史风格与各平台规则创作...'
+                  : goalType === 'tri_platform_sync'
+                  ? '一键同步生成三平台文案（X + 小红书 + 公众号）'
+                  : '生成 3 版待发文案'}
+              </span>
             </button>
 
             <button
@@ -853,18 +1003,20 @@ export function StudioDeskTab({
               {copiedGpt ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               <span>
                 {copiedGpt
-                  ? '已复制专属 Prompt！直接粘贴到 ChatGPT / Grok 即可出稿'
+                  ? '已复制专属 Prompt！直接粘贴到 ChatGPT / Claude / Grok 出稿'
+                  : goalType === 'tri_platform_sync'
+                  ? '免 Key 复制「三平台一源多发」专属 Prompt'
                   : '免 Key 一键复制专属 Prompt（去 GPT / Grok 出稿）'}
               </span>
             </button>
           </div>
 
-          {/* 3. 大 V 抢评雷达名单（每天 10 条高价值热评直达入口） */}
+          {/* 3. 大 V 抢评雷达名单 */}
           <div className="frost-card rounded-2xl p-4 border border-slate-800 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
                 <Users className="h-4 w-4 text-emerald-400" />
-                <span>③ 大 V 抢评雷达名单（蓝标借势曝光）</span>
+                <span>③ X 大 V 抢评雷达名单（蓝标借势曝光）</span>
               </h3>
               <span className="text-[10px] text-slate-500 font-mono">{replyTargets.length} 个账号</span>
             </div>
@@ -943,7 +1095,7 @@ export function StudioDeskTab({
           </div>
         </div>
 
-        {/* RIGHT COLUMN (7 cols): Ready Drafts + One-Click Copy + Mark Published Log */}
+        {/* RIGHT COLUMN (7 cols): Ready Drafts + Platform Filter + One-Click Copy + Mark Published */}
         <div className="lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-1">
@@ -969,15 +1121,55 @@ export function StudioDeskTab({
               </button>
             </div>
 
-            <span className="text-[11px] text-slate-400">
-              点击“标记已发”后自动存入本地知识库，下次创作自动防重
-            </span>
+            {/* Platform Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setPlatformFilter('all')}
+                className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                  platformFilter === 'all'
+                    ? 'bg-slate-200 text-slate-950'
+                    : 'border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                全部 ({statusFilteredDrafts.length})
+              </button>
+              {PLATFORM_ORDER.map(pid => (
+                <button
+                  key={pid}
+                  type="button"
+                  onClick={() => setPlatformFilter(pid)}
+                  className={`rounded-lg border px-2.5 py-1 font-medium transition-colors ${
+                    platformFilter === pid
+                      ? PLATFORM_SPECS[pid].badgeClass
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {PLATFORM_SPECS[pid].shortName} ({platformCounts[pid]})
+                </button>
+              ))}
+            </div>
           </div>
 
           {genNotice && draftView === 'ready' && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
-              <Info className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-              <span className="leading-relaxed">{genNotice}</span>
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <Info className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{genNotice}</span>
+              </div>
+              {gptPrompt && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await copyTextSafely(gptPrompt);
+                    setCopiedGpt(true);
+                    setTimeout(() => setCopiedGpt(false), 2000);
+                  }}
+                  className="shrink-0 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
+                >
+                  {copiedGpt ? '已复制 Prompt' : '复制 Prompt'}
+                </button>
+              )}
             </div>
           )}
 
@@ -985,12 +1177,12 @@ export function StudioDeskTab({
             <div className="frost-card rounded-2xl p-10 border border-dashed border-slate-800 text-center space-y-2">
               <Sparkles className="h-8 w-8 text-slate-600 mx-auto" />
               <div className="text-sm font-semibold text-slate-300">
-                {draftView === 'published' ? '还没有已发布记录' : '当前没有待发文案'}
+                {draftView === 'published' ? '当前筛选下还没有已发布记录' : '当前筛选下没有待发文案'}
               </div>
-              <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
                 {draftView === 'published'
-                  ? '在待发文案中一键复制并发送到 X 后，点旁边“标记已发”，这里就会自动沉淀你的发帖账本。'
-                  : '在左侧粘贴一条热点（或输入想法），选定“引导互动 / 增加曝光 / 做 APP 蓄水”目标，点一下立即出稿。'}
+                  ? '一键复制并手动发布到 X / 小红书 / 公众号后，点“标记已发”，这里会自动沉淀你的全平台发布账本。'
+                  : '在左侧选中素材或粘贴想法，推荐直接点「三平台一源多发」，一次同步产出 X + 小红书 + 公众号三套原生草稿。'}
               </p>
             </div>
           ) : (
@@ -998,7 +1190,17 @@ export function StudioDeskTab({
               {visibleDrafts.map(draft => {
                 const isPublished = draft.status === 'published';
                 const isBlocked = draft.complianceStatus === 'BLOCKED';
+                const platform: PlatformId =
+                  draft.targetPlatform || inferPlatformFromGoal(draft.goalType);
+                const spec = PLATFORM_SPECS[platform];
                 const goalLabel = GOAL_CARDS.find(g => g.id === draft.goalType)?.label || '目标';
+                const health = evaluatePlatformReachHealth({
+                  text: draft.mainText,
+                  platform,
+                  goalType: draft.goalType,
+                  title: draft.title,
+                  tags: draft.tags
+                });
 
                 return (
                   <div
@@ -1014,9 +1216,17 @@ export function StudioDeskTab({
                     {/* Header badges */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md bg-cyan-500/10 border border-cyan-500/25 px-2 py-0.5 text-[11px] font-medium text-cyan-300">
+                        <span className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${spec.badgeClass}`}>
+                          {spec.shortName}
+                        </span>
+                        <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
                           {goalLabel}
                         </span>
+                        {draft.syncGroupId && (
+                          <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] text-indigo-300">
+                            一源三发组
+                          </span>
+                        )}
                         <span className="text-[11px] text-slate-300 font-medium">{draft.angle}</span>
                         {draft.status === 'copied' && (
                           <span className="rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[10px] text-blue-300">
@@ -1026,6 +1236,7 @@ export function StudioDeskTab({
                       </div>
 
                       <div className="flex items-center gap-1.5 text-[10px]">
+                        <span className="text-slate-500 font-mono">{health.charCount}字</span>
                         <span
                           className={`rounded-full px-2 py-0.5 border ${
                             draft.originalityStatus === 'passed'
@@ -1056,19 +1267,36 @@ export function StudioDeskTab({
                     {/* Main copy (supports inline editing + re-audit) */}
                     {editingDraftId === draft.id ? (
                       <div className="space-y-2.5">
+                        {platform !== 'x' && (
+                          <input
+                            type="text"
+                            value={editTitle}
+                            onChange={e => setEditTitle(e.target.value)}
+                            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
+                            placeholder={
+                              platform === 'xiaohongshu'
+                                ? '编辑小红书标题（建议 ≤ 20 字）...'
+                                : '编辑公众号主标题（建议 15–28 字）...'
+                            }
+                          />
+                        )}
                         <textarea
-                          rows={6}
+                          rows={platform === 'wechat' ? 10 : 6}
                           value={editMainText}
                           onChange={e => setEditMainText(e.target.value)}
                           className="w-full rounded-xl border border-cyan-500/50 bg-slate-950 p-3 text-xs text-slate-100 focus:outline-none leading-relaxed"
-                          placeholder="编辑主帖正文..."
+                          placeholder="编辑正文..."
                         />
                         <input
                           type="text"
                           value={editFirstComment}
                           onChange={e => setEditFirstComment(e.target.value)}
                           className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 placeholder-slate-500 focus:border-cyan-500/50 focus:outline-none"
-                          placeholder="编辑自带首评引导语（可选）..."
+                          placeholder={
+                            platform === 'wechat'
+                              ? '编辑公众号推送摘要（≤ 120 字）...'
+                              : '编辑自带首评 / 置顶评论引导语（可选）...'
+                          }
                         />
                         <div className="flex justify-end gap-2">
                           <button
@@ -1091,41 +1319,77 @@ export function StudioDeskTab({
                       </div>
                     ) : (
                       <>
-                        <div className="rounded-xl bg-slate-950 border border-slate-900 p-3.5 text-xs text-slate-100 whitespace-pre-wrap leading-relaxed">
+                        {draft.title && (
+                          <div className="rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <span className="text-[10px] text-slate-400 mr-1.5">
+                                {platform === 'xiaohongshu'
+                                  ? `标题 (${draft.title.length}/20)`
+                                  : `标题 (${draft.title.length}字)`}
+                              </span>
+                              <span className="font-bold text-white">{draft.title}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyTitle(draft)}
+                              className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200 hover:text-cyan-300"
+                            >
+                              {copiedTitleId === draft.id ? '已复制' : '复制标题'}
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="rounded-xl bg-slate-950 border border-slate-900 p-3.5 text-xs text-slate-100 whitespace-pre-wrap leading-relaxed max-h-80 overflow-y-auto">
                           {draft.mainText}
                         </div>
 
-                        {/* First comment suggestion */}
+                        {Array.isArray(draft.tags) && draft.tags.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {draft.tags.map((tag: string, i: number) => (
+                              <span
+                                key={i}
+                                className="rounded-md border border-slate-800 bg-slate-900 px-2 py-0.5 text-slate-300"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
                         {draft.firstComment && (
                           <div className="rounded-xl bg-slate-900/60 border border-slate-800/70 p-2.5 flex items-start justify-between gap-2 text-[11px]">
                             <div className="text-slate-300">
-                              <span className="text-cyan-400 font-semibold">建议自带首评：</span>
+                              <span className="text-cyan-400 font-semibold">
+                                {platform === 'wechat' ? '建议公众号摘要：' : '建议自带首评：'}
+                              </span>
                               {draft.firstComment}
                             </div>
                             <button
                               onClick={() => handleCopyComment(draft)}
                               className="shrink-0 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] text-slate-200 hover:text-cyan-300"
                             >
-                              {copiedCommentId === draft.id ? '已复制' : '复制首评'}
+                              {copiedCommentId === draft.id
+                                ? '已复制'
+                                : platform === 'wechat'
+                                ? '复制摘要'
+                                : '复制首评'}
                             </button>
                           </div>
                         )}
                       </>
                     )}
 
-                    {/* X Reach Health Hints (实时曝光体检建议) */}
-                    {(() => {
-                      const reachHints = evaluateReachHints(draft.mainText, draft.goalType);
-                      if (reachHints.length === 0 || isPublished) return null;
-                      return (
-                        <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5 text-[11px] text-cyan-200/90 space-y-1">
-                          <div className="font-semibold text-cyan-300">X 曝光体检建议：</div>
-                          {reachHints.map((hint, idx) => (
-                            <div key={idx}>• {hint}</div>
-                          ))}
+                    {/* Platform-Specific Reach Health Hints */}
+                    {health.hints.length > 0 && !isPublished && (
+                      <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5 text-[11px] text-cyan-200/90 space-y-1">
+                        <div className="font-semibold text-cyan-300">
+                          {spec.shortName} 平台规则与曝光体检建议（配图规格：{spec.imageRatio}）：
                         </div>
-                      );
-                    })()}
+                        {health.hints.map((hint, idx) => (
+                          <div key={idx}>• {hint}</div>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Compliance notes detail */}
                     {draft.complianceNotes && draft.complianceNotes.length > 0 && (
@@ -1140,12 +1404,12 @@ export function StudioDeskTab({
                       </div>
                     )}
 
-                    {/* Action bar: One-click Copy + Edit + Open X + Mark Published */}
+                    {/* Action bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
                       <div className="text-[10px] text-slate-500">
-                        来源热点：{draft.hotspotTitle.slice(0, 26)}
+                        素材：{draft.hotspotTitle.slice(0, 24)} · 配图：{spec.imageRatio}
                         {draft.publishedAt
-                          ? ` · 已发布于 ${new Date(draft.publishedAt).toLocaleString()}`
+                          ? ` · 已发于 ${new Date(draft.publishedAt).toLocaleString()}`
                           : ''}
                       </div>
 
@@ -1183,7 +1447,7 @@ export function StudioDeskTab({
                             className="flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs text-slate-200 hover:text-white transition-colors"
                           >
                             <Send className="h-3.5 w-3.5 text-cyan-400" />
-                            <span>复制并打开 X</span>
+                            <span>复制并打开{spec.shortName}</span>
                           </button>
                         )}
 

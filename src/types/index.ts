@@ -189,13 +189,17 @@ export interface CreationBatch {
   updatedAt: string;
 }
 
-// 8. 极简今日创作台（人工导入热点 -> 目标选定 -> 风格出稿 -> 一键复制与记账）
+// 8. 极简今日创作台（人工导入热点 -> 三平台同步或单平台目标选定 -> 风格出稿 -> 一键复制与记账）
+export type PlatformId = 'x' | 'xiaohongshu' | 'wechat';
+
 export type StudioGoalType =
   | 'engagement'
   | 'exposure'
   | 'reply_value'
   | 'app_validation'
   | 'xhs_repurpose'
+  | 'wechat_deep'
+  | 'tri_platform_sync'
   | 'custom';
 
 export interface PublishCadenceStatus {
@@ -224,6 +228,10 @@ export interface StudioDraft {
   creatorHandle: string;
   hotspotId?: string;
   hotspotTitle: string;
+  targetPlatform: PlatformId;
+  title?: string;
+  tags?: string[];
+  syncGroupId?: string;
   goalType: StudioGoalType;
   goalDetail: string;
   angle: string;

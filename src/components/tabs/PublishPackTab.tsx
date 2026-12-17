@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Copy,
   Check,
+  CheckCircle2,
   Download,
   ExternalLink,
   Flame,
@@ -16,9 +17,20 @@ import {
   Clock,
   Sparkles,
   BookOpen,
-  Save
+  Save,
+  Layers,
+  AlertTriangle,
+  FileText,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { TODAY_CONTENT_PACK, PublishPostItem } from '@/lib/content/daily-packs';
+import {
+  evaluatePlatformReachHealth,
+  PLATFORM_ORDER,
+  PLATFORM_SPECS
+} from '@/lib/platforms/platform-specs';
+import { PlatformId } from '@/types';
 import type {
   DailyMetricsLog,
   OperationModeConfig,
@@ -31,6 +43,7 @@ interface PublishPackTabProps {
 }
 
 const CONTENT_TYPES = ['趣味科普', '技术避坑', '实操应用', '个人思考', '开放讨论'];
+const SYNC_PROGRESS_STORAGE_KEY = `x_creator_pack_sync_${TODAY_CONTENT_PACK.date}`;
 
 function formatNullableMetric(value: number | null | undefined, suffix = ''): string {
   if (value === null || value === undefined) return '待获取';
@@ -39,7 +52,13 @@ function formatNullableMetric(value: number | null | undefined, suffix = ''): st
 
 export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
   const [subView, setSubView] = useState<'posts' | 'plan' | 'review'>('posts');
+  const [globalPlatform, setGlobalPlatform] = useState<'all' | PlatformId>('all');
+  const [cardPlatform, setCardPlatform] = useState<Record<string, PlatformId>>({});
   const [postViewMode, setPostViewMode] = useState<Record<string, 'full' | 'short'>>({});
+  const [showPlatformGuide, setShowPlatformGuide] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<Record<string, Partial<Record<PlatformId, boolean>>>>({
+    'post-01': { x: true }
+  });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
 
@@ -78,6 +97,49 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
     bestContentType: '',
     notes: ''
   });
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SYNC_PROGRESS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          setSyncProgress(parsed);
+        }
+      }
+    } catch {
+      // ignore localStorage read error
+    }
+  }, []);
+
+  const toggleSyncStatus = (postId: string, platform: PlatformId) => {
+    setSyncProgress(prev => {
+      const next = {
+        ...prev,
+        [postId]: {
+          ...(prev[postId] || {}),
+          [platform]: !prev[postId]?.[platform]
+        }
+      };
+      try {
+        window.localStorage.setItem(SYNC_PROGRESS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage write error
+      }
+      return next;
+    });
+  };
+
+  const handleGlobalPlatformChange = (next: 'all' | PlatformId) => {
+    setGlobalPlatform(next);
+    if (next !== 'all') {
+      const mapped: Record<string, PlatformId> = {};
+      for (const p of TODAY_CONTENT_PACK.posts) {
+        mapped[p.id] = next;
+      }
+      setCardPlatform(mapped);
+    }
+  };
 
   const loadGrowthAndReview = async () => {
     try {
@@ -144,7 +206,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(prev => (prev === key ? null : prev)), 2500);
     } catch {
-      alert('当前浏览器限制了自动写入图片，请直接右键图片选择「复制图片」再 Ctrl+V 粘贴到 X。');
+      alert('当前浏览器限制了自动写入图片，请直接右键图片选择「复制图片」再 Ctrl+V 粘贴到目标平台。');
     }
   };
 
@@ -215,10 +277,39 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
     }
   };
 
+  const mainPosts = TODAY_CONTENT_PACK.posts.filter(p => !p.isBackup);
+  const platformDoneCounts: Record<PlatformId, number> = {
+    x: mainPosts.filter(p => syncProgress[p.id]?.x).length,
+    xiaohongshu: mainPosts.filter(p => syncProgress[p.id]?.xiaohongshu).length,
+    wechat: mainPosts.filter(p => syncProgress[p.id]?.wechat).length
+  };
+
   const renderPostCard = (post: PublishPostItem) => {
+    const activePlatform: PlatformId =
+      globalPlatform === 'all' ? cardPlatform[post.id] || 'x' : globalPlatform;
     const mode = postViewMode[post.id] || 'full';
-    const activeText = mode === 'full' ? post.fullText : post.shortText;
-    const xIntentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(activeText)}`;
+    const activeXText = mode === 'full' ? post.fullText : post.shortText;
+    const xIntentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(activeXText)}`;
+    const xhsFullCopy = `${post.xiaohongshu.body}\n\n${post.xiaohongshu.tags.join(' ')}`;
+    const wechatFullCopy = `${post.wechat.markdownBody}\n\n---\n${post.wechat.closingCta}`;
+
+    const health =
+      activePlatform === 'x'
+        ? evaluatePlatformReachHealth({ text: activeXText, platform: 'x', goalType: 'exposure' })
+        : activePlatform === 'xiaohongshu'
+        ? evaluatePlatformReachHealth({
+            text: xhsFullCopy,
+            platform: 'xiaohongshu',
+            title: post.xiaohongshu.title,
+            tags: post.xiaohongshu.tags
+          })
+        : evaluatePlatformReachHealth({
+            text: wechatFullCopy,
+            platform: 'wechat',
+            title: post.wechat.title
+          });
+
+    const syncedCount = PLATFORM_ORDER.filter(p => syncProgress[post.id]?.[p]).length;
 
     return (
       <article
@@ -250,19 +341,77 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
             <h3 className="text-base sm:text-lg font-bold text-white">{post.title}</h3>
           </div>
 
-          <div className="flex flex-col items-end gap-1 text-[11px] text-slate-400">
+          {/* 3-Platform Sync Checkboxes + Timing */}
+          <div className="flex flex-col items-end gap-1.5 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-slate-500">同步进度 {syncedCount}/3：</span>
+              {PLATFORM_ORDER.map(pid => {
+                const done = Boolean(syncProgress[post.id]?.[pid]);
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => toggleSyncStatus(post.id, pid)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      done
+                        ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                        : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                    }`}
+                    title={`点击标记 ${PLATFORM_SPECS[pid].shortName} 是否已手动发布`}
+                  >
+                    {done && <Check className="h-2.5 w-2.5" />}
+                    <span>{PLATFORM_SPECS[pid].shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
             <span className="inline-flex items-center gap-1 text-emerald-300">
-              <Clock className="h-3.5 w-3.5" /> {post.tonightTime}
+              <Clock className="h-3.5 w-3.5" />
+              {activePlatform === 'x'
+                ? post.tonightTime
+                : activePlatform === 'xiaohongshu'
+                ? `小红书建议窗口：${post.xiaohongshu.bestTime}`
+                : `公众号建议窗口：${post.wechat.bestTime}`}
             </span>
-            <span>常规窗口：{post.recommendedTime}</span>
           </div>
         </div>
 
-        {/* Hook Analysis Box */}
+        {/* Per-Card 3-Platform Tabs */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+            {PLATFORM_ORDER.map(pid => {
+              const spec = PLATFORM_SPECS[pid];
+              const isSelected = activePlatform === pid;
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  onClick={() => {
+                    if (globalPlatform !== 'all') setGlobalPlatform('all');
+                    setCardPlatform(prev => ({ ...prev, [post.id]: pid }));
+                  }}
+                  className={`rounded-lg px-3 py-1.5 font-semibold transition-all ${
+                    isSelected
+                      ? `${spec.badgeClass} border shadow-sm`
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {spec.name}
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="text-[11px] text-slate-400">
+            配图规格：<strong className="text-slate-200">{PLATFORM_SPECS[activePlatform].imageRatio}</strong>
+          </span>
+        </div>
+
+        {/* Hook Analysis Box (shared core hook) */}
         <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3 text-xs space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-amber-500/20 px-2 py-0.5 font-semibold text-amber-300">
-              开头钩子 · {post.hookAnalysis.hookType}
+              核心开头钩子 · {post.hookAnalysis.hookType}
             </span>
             <span className="font-medium text-amber-100">“{post.hookAnalysis.hookLine}”</span>
           </div>
@@ -272,169 +421,484 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
           </div>
         </div>
 
-        {/* Body Grid: Text + Image */}
-        <div className={`mt-4 grid gap-5 ${post.imageUrl ? 'lg:grid-cols-12' : ''}`}>
-          {/* Copywriting Column */}
-          <div className={post.imageUrl ? 'lg:col-span-7 flex flex-col gap-3' : 'flex flex-col gap-3'}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setPostViewMode(prev => ({ ...prev, [post.id]: 'full' }))}
-                  className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                    mode === 'full'
-                      ? 'bg-cyan-500/20 text-cyan-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  完整图文版 ({post.fullText.length} 字)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPostViewMode(prev => ({ ...prev, [post.id]: 'short' }))}
-                  className={`rounded-md px-3 py-1 font-medium transition-colors ${
-                    mode === 'short'
-                      ? 'bg-cyan-500/20 text-cyan-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  简短文字版 ({post.shortText.length} 字)
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-4 text-sm leading-relaxed text-slate-200 whitespace-pre-wrap select-all">
-              {activeText}
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => copyText(`${post.id}-full`, post.fullText)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
-              >
-                {copiedKey === `${post.id}-full` ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" /> 已复制完整版
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" /> 复制完整版
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => copyText(`${post.id}-short`, post.shortText)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
-              >
-                {copiedKey === `${post.id}-short` ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" /> 已复制简短版
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" /> 复制简短版
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => copyText(`${post.id}-comment`, post.firstComment)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
-              >
-                {copiedKey === `${post.id}-comment` ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" /> 已复制首评
-                  </>
-                ) : (
-                  <>
-                    <MessageSquare className="h-3.5 w-3.5" /> 复制首评
-                  </>
-                )}
-              </button>
-
-              <a
-                href={xIntentUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition-colors"
-                title="仅预填到 X 发帖框，需本人审核并手动点击发布"
-              >
-                <ExternalLink className="h-3.5 w-3.5" /> 去 X 手动发布
-              </a>
-            </div>
-
-            {/* First comment & engagement suggestions */}
-            <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 space-y-2 text-xs">
-              <div>
-                <span className="font-semibold text-cyan-300">首评文案：</span>
-                <span className="text-slate-300">{post.firstComment}</span>
-              </div>
-              <div className="space-y-1 text-slate-400">
-                <div className="font-semibold text-slate-300">评论区互动提示：</div>
-                {post.engagementTips.map((tip, idx) => (
-                  <div key={idx}>• {tip}</div>
-                ))}
-              </div>
+        {/* Platform-Specific Health Check Strip */}
+        <div
+          className={`mt-3 rounded-xl border px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+            health.level === 'good'
+              ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-300'
+              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            {health.level === 'good' ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5 text-emerald-400" />
+            ) : (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-400" />
+            )}
+            <div>
+              <span className="font-semibold">{PLATFORM_SPECS[activePlatform].shortName} 平台规则体检：</span>
+              {health.level === 'good'
+                ? '格式、字数、标签与外链边界均符合该平台推荐偏好。'
+                : health.hints.join(' ｜ ')}
             </div>
           </div>
+          <span className="font-mono text-[10px] opacity-80">
+            {health.charCount} 字 · {health.tagCount} 标签
+          </span>
+        </div>
 
-          {/* Image Column */}
-          {post.imageUrl && (
-            <div className="lg:col-span-5 flex flex-col gap-2.5">
-              <div className="overflow-hidden rounded-xl border border-slate-700/80 bg-[#F9F9F6]">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={post.imageUrl}
-                  alt={post.title}
-                  onClick={() => setPreviewImage({ url: post.imageUrl!, title: post.title })}
-                  className="w-full h-auto cursor-zoom-in object-contain hover:opacity-95 transition-opacity"
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="text-slate-400 inline-flex items-center gap-1">
-                  <ImageIcon className="h-3.5 w-3.5 text-cyan-400" /> 点击放大
-                </span>
-                <div className="flex items-center gap-2">
+        {/* ============================================================
+            PLATFORM 1: X (Twitter)
+           ============================================================ */}
+        {activePlatform === 'x' && (
+          <div className={`mt-4 grid gap-5 ${post.imageUrl ? 'lg:grid-cols-12' : ''}`}>
+            <div className={post.imageUrl ? 'lg:col-span-7 flex flex-col gap-3' : 'flex flex-col gap-3'}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs">
                   <button
                     type="button"
-                    onClick={() => copyImageToClipboard(`${post.id}-img`, post.imageUrl!)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                    onClick={() => setPostViewMode(prev => ({ ...prev, [post.id]: 'full' }))}
+                    className={`rounded-md px-3 py-1 font-medium transition-colors ${
+                      mode === 'full'
+                        ? 'bg-cyan-500/20 text-cyan-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   >
-                    {copiedKey === `${post.id}-img` ? (
+                    完整图文版 ({post.fullText.length} 字)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPostViewMode(prev => ({ ...prev, [post.id]: 'short' }))}
+                    className={`rounded-md px-3 py-1 font-medium transition-colors ${
+                      mode === 'short'
+                        ? 'bg-cyan-500/20 text-cyan-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    简短文字版 ({post.shortText.length} 字)
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-4 text-sm leading-relaxed text-slate-200 whitespace-pre-wrap select-all">
+                {activeXText}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-full`, post.fullText)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                >
+                  {copiedKey === `${post.id}-full` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" /> 已复制完整版
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> 复制完整版
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-short`, post.shortText)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
+                >
+                  {copiedKey === `${post.id}-short` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" /> 已复制简短版
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> 复制简短版
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-comment`, post.firstComment)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
+                >
+                  {copiedKey === `${post.id}-comment` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" /> 已复制首评
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquare className="h-3.5 w-3.5" /> 复制首评
+                    </>
+                  )}
+                </button>
+
+                <a
+                  href={xIntentUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 transition-colors"
+                  title="仅预填到 X 发帖框，需本人审核并手动点击发布"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> 去 X 手动发布
+                </a>
+              </div>
+
+              <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 space-y-2 text-xs">
+                <div>
+                  <span className="font-semibold text-cyan-300">首评文案：</span>
+                  <span className="text-slate-300">{post.firstComment}</span>
+                </div>
+                <div className="space-y-1 text-slate-400">
+                  <div className="font-semibold text-slate-300">评论区互动提示：</div>
+                  {post.engagementTips.map((tip, idx) => (
+                    <div key={idx}>• {tip}</div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {post.imageUrl && (
+              <div className="lg:col-span-5 flex flex-col gap-2.5">
+                <div className="overflow-hidden rounded-xl border border-slate-700/80 bg-[#F9F9F6]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={post.imageUrl}
+                    alt={post.title}
+                    onClick={() => setPreviewImage({ url: post.imageUrl!, title: post.title })}
+                    className="w-full h-auto cursor-zoom-in object-contain hover:opacity-95 transition-opacity"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-400 inline-flex items-center gap-1">
+                    <ImageIcon className="h-3.5 w-3.5 text-cyan-400" /> 点击放大（4:3 横版）
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => copyImageToClipboard(`${post.id}-img`, post.imageUrl!)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 transition-colors"
+                    >
+                      {copiedKey === `${post.id}-img` ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" /> 已复制图片
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" /> 复制图片
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={post.imageUrl}
+                      download={`${post.id}-${TODAY_CONTENT_PACK.date}.jpg`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/25 transition-colors"
+                    >
+                      <Download className="h-3.5 w-3.5" /> 下载配图
+                    </a>
+                  </div>
+                </div>
+                {post.imagePrompt && (
+                  <details className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-400">
+                    <summary className="cursor-pointer font-medium text-slate-300">
+                      查看可复用绘图提示词
+                    </summary>
+                    <p className="mt-1.5 leading-relaxed">{post.imagePrompt}</p>
+                  </details>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================
+            PLATFORM 2: 小红书 (Xiaohongshu)
+           ============================================================ */}
+        {activePlatform === 'xiaohongshu' && (
+          <div className="mt-4 grid gap-5 lg:grid-cols-12">
+            <div className="lg:col-span-7 flex flex-col gap-3">
+              {/* XHS Title Box */}
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-[10px] font-semibold text-rose-300">
+                    小红书标题（{post.xiaohongshu.title.length} / 20 字）
+                  </div>
+                  <div className="text-sm font-bold text-white">{post.xiaohongshu.title}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-xhs-title`, post.xiaohongshu.title)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
+                >
+                  {copiedKey === `${post.id}-xhs-title` ? (
+                    <>
+                      <Check className="h-3 w-3" /> 已复制标题
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" /> 复制标题
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* XHS Body */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-4 text-sm leading-relaxed text-slate-200 whitespace-pre-wrap select-all">
+                {post.xiaohongshu.body}
+                {'\n\n'}
+                <span className="text-rose-300">{post.xiaohongshu.tags.join(' ')}</span>
+              </div>
+
+              {/* XHS Actions */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-xhs-body`, xhsFullCopy)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 transition-colors"
+                >
+                  {copiedKey === `${post.id}-xhs-body` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" /> 已复制正文+标签
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" /> 复制正文 + 标签
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-xhs-comment`, post.xiaohongshu.pinnedComment)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
+                >
+                  {copiedKey === `${post.id}-xhs-comment` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" /> 已复制置顶首评
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquare className="h-3.5 w-3.5" /> 复制置顶首评
+                    </>
+                  )}
+                </button>
+
+                <a
+                  href={PLATFORM_SPECS.xiaohongshu.publishUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/25 transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> 去小红书创作平台
+                </a>
+              </div>
+
+              {/* Pinned Comment */}
+              <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 text-xs space-y-1">
+                <div className="font-semibold text-rose-300">置顶首评（站内互动，零站外导流敏感词）：</div>
+                <div className="text-slate-300 leading-relaxed">{post.xiaohongshu.pinnedComment}</div>
+              </div>
+            </div>
+
+            {/* Right Column: 3:4 Slide Plan & Reusable Asset */}
+            <div className="lg:col-span-5 flex flex-col gap-3">
+              <div className="rounded-xl border border-rose-500/25 bg-slate-950/80 p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-rose-300">3:4 竖版封面大字 & 多图分镜</span>
+                  <button
+                    type="button"
+                    onClick={() => copyText(`${post.id}-xhs-cover`, post.xiaohongshu.coverHeadline)}
+                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                  >
+                    {copiedKey === `${post.id}-xhs-cover` ? '已复制封面字' : '复制封面大字'}
+                  </button>
+                </div>
+
+                <div className="rounded-lg border border-rose-500/20 bg-rose-950/20 p-3 text-sm font-bold text-white whitespace-pre-wrap leading-snug">
+                  {post.xiaohongshu.coverHeadline}
+                </div>
+
+                <div className="space-y-1.5 text-slate-300">
+                  {post.xiaohongshu.slidePlan.map((step, i) => (
+                    <div key={i} className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2 leading-relaxed">
+                      {step}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {post.imageUrl && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-300 font-medium">可复用配图素材（可做 P2/P3 内页）</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => copyImageToClipboard(`${post.id}-xhs-img`, post.imageUrl!)}
+                        className="rounded-md bg-rose-600/80 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-500"
+                      >
+                        {copiedKey === `${post.id}-xhs-img` ? '已复制' : '复制图'}
+                      </button>
+                      <a
+                        href={post.imageUrl}
+                        download={`${post.id}-xhs-${TODAY_CONTENT_PACK.date}.jpg`}
+                        className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      >
+                        下载
+                      </a>
+                    </div>
+                  </div>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={post.imageUrl}
+                    alt={post.title}
+                    onClick={() => setPreviewImage({ url: post.imageUrl!, title: post.title })}
+                    className="w-full h-auto rounded-lg border border-slate-700 cursor-zoom-in bg-[#F9F9F6]"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================
+            PLATFORM 3: 微信公众号 (WeChat Official Account)
+           ============================================================ */}
+        {activePlatform === 'wechat' && (
+          <div className="mt-4 grid gap-5 lg:grid-cols-12">
+            <div className="lg:col-span-8 flex flex-col gap-3">
+              {/* WeChat Title & Alt Title */}
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="text-[10px] font-semibold text-emerald-300">
+                      公众号主标题（{post.wechat.title.length} 字 · 搜一搜友好）
+                    </div>
+                    <div className="text-sm font-bold text-white">{post.wechat.title}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyText(`${post.id}-wx-title`, post.wechat.title)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+                  >
+                    {copiedKey === `${post.id}-wx-title` ? (
                       <>
-                        <Check className="h-3.5 w-3.5" /> 已复制图片 (去 X 按 Ctrl+V)
+                        <Check className="h-3 w-3" /> 已复制标题
                       </>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" /> 复制图片
+                        <Copy className="h-3 w-3" /> 复制主标题
                       </>
                     )}
                   </button>
-                  <a
-                    href={post.imageUrl}
-                    download={`${post.id}-${TODAY_CONTENT_PACK.date}.jpg`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-300 hover:bg-cyan-500/25 transition-colors"
-                  >
-                    <Download className="h-3.5 w-3.5" /> 下载配图
-                  </a>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  备选标题：{post.wechat.altTitle}
                 </div>
               </div>
-              {post.imagePrompt && (
-                <details className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-400">
-                  <summary className="cursor-pointer font-medium text-slate-300">
-                    查看可复用绘图提示词
-                  </summary>
-                  <p className="mt-1.5 leading-relaxed">{post.imagePrompt}</p>
-                </details>
+
+              {/* WeChat Summary */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 flex flex-wrap items-start justify-between gap-2 text-xs">
+                <div className="flex-1 min-w-0 space-y-0.5">
+                  <div className="font-semibold text-emerald-300">
+                    推送摘要（{post.wechat.summary.length} / 120 字）：
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">{post.wechat.summary}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-wx-summary`, post.wechat.summary)}
+                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:text-white"
+                >
+                  {copiedKey === `${post.id}-wx-summary` ? '已复制摘要' : '复制摘要'}
+                </button>
+              </div>
+
+              {/* WeChat Markdown Long-form Body */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-4 text-xs sm:text-sm leading-relaxed text-slate-200 whitespace-pre-wrap max-h-[420px] overflow-y-auto select-all">
+                {post.wechat.markdownBody}
+              </div>
+
+              {/* WeChat Actions */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-wx-body`, wechatFullCopy)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors"
+                >
+                  {copiedKey === `${post.id}-wx-body` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" /> 已复制长文 (Markdown)
+                    </>
+                  ) : (
+                    <>
+                      <FileText className="h-3.5 w-3.5" /> 复制完整长文 (含文末引导)
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => copyText(`${post.id}-wx-cta`, post.wechat.closingCta)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
+                >
+                  {copiedKey === `${post.id}-wx-cta` ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" /> 已复制文末引导
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquare className="h-3.5 w-3.5" /> 复制文末互动引导
+                    </>
+                  )}
+                </button>
+
+                <a
+                  href={PLATFORM_SPECS.wechat.publishUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> 去公众号后台发布
+                </a>
+              </div>
+            </div>
+
+            {/* Right Column: WeChat Cover & Inline Image Spec */}
+            <div className="lg:col-span-4 flex flex-col gap-3">
+              <div className="rounded-xl border border-emerald-500/25 bg-slate-950/80 p-4 space-y-2.5 text-xs">
+                <div className="font-bold text-emerald-300">2.35:1 头图封面与排版建议</div>
+                <p className="text-slate-300 leading-relaxed">{post.wechat.coverSuggestion}</p>
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 space-y-1 text-[11px] text-slate-400">
+                  <div className="font-semibold text-slate-300">文末留言/在看引导：</div>
+                  <p className="text-slate-300 leading-relaxed">{post.wechat.closingCta}</p>
+                </div>
+              </div>
+
+              {post.imageUrl && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-300 font-medium">文内高清配图（4:3 原图直插）</span>
+                    <a
+                      href={post.imageUrl}
+                      download={`${post.id}-wechat-${TODAY_CONTENT_PACK.date}.jpg`}
+                      className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      下载原图
+                    </a>
+                  </div>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={post.imageUrl}
+                    alt={post.title}
+                    onClick={() => setPreviewImage({ url: post.imageUrl!, title: post.title })}
+                    className="w-full h-auto rounded-lg border border-slate-700 cursor-zoom-in bg-[#F9F9F6]"
+                  />
+                </div>
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </article>
     );
   };
@@ -447,7 +911,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/20 border border-cyan-500/30 px-2.5 py-0.5 text-xs font-semibold text-cyan-300">
-                <Sparkles className="h-3.5 w-3.5" /> {TODAY_CONTENT_PACK.date} 今日发布包
+                <Sparkles className="h-3.5 w-3.5" /> {TODAY_CONTENT_PACK.date} 三平台同步发布包
               </span>
               {modeConfig && (
                 <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-xs font-medium text-amber-300">
@@ -459,7 +923,9 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
               {TODAY_CONTENT_PACK.theme}
             </h1>
             <p className="text-xs text-slate-400">
-              所有内容均需本人审阅、补充真实体会后手动发布；互动数量仅为参考目标，绝不自动批量回复或刷量。
+              一源多发：每篇均已原生适配 <strong className="text-cyan-300">X</strong> +{' '}
+              <strong className="text-rose-300">小红书</strong> +{' '}
+              <strong className="text-emerald-300">微信公众号</strong> 三平台，均需本人审核后手动发布。
             </p>
           </div>
 
@@ -564,7 +1030,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
                 : 'border border-slate-800 bg-slate-950/70 text-slate-300 hover:bg-slate-800'
             }`}
           >
-            <BookOpen className="h-4 w-4" /> 今日 5 篇主帖 + 2 篇备用（一键复制发 X）
+            <BookOpen className="h-4 w-4" /> 今日 5 主帖 + 2 备用（X / 小红书 / 公众号）
           </button>
           <button
             type="button"
@@ -591,9 +1057,88 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
         </div>
       </section>
 
-      {/* View 1: Today's 5 Posts + 2 Backups */}
+      {/* View 1: Today's 5 Posts + 2 Backups (3-Platform Sync) */}
       {subView === 'posts' && (
         <div className="space-y-5">
+          {/* Tri-Platform Matrix Switcher & Sync Dashboard */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 mr-1">
+                  <Layers className="h-3.5 w-3.5 text-cyan-400" /> 平台视角：
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleGlobalPlatformChange('all')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    globalPlatform === 'all'
+                      ? 'bg-slate-100 text-slate-950'
+                      : 'border border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  三平台单卡自由切换
+                </button>
+                {PLATFORM_ORDER.map(pid => {
+                  const spec = PLATFORM_SPECS[pid];
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => handleGlobalPlatformChange(pid)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        globalPlatform === pid
+                          ? `${spec.badgeClass} border`
+                          : 'border border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      批量看 {spec.shortName} ({platformDoneCounts[pid]}/{mainPosts.length})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPlatformGuide(v => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-300 hover:text-cyan-300"
+              >
+                <span>三平台内容制作规范对比</span>
+                {showPlatformGuide ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+
+            {showPlatformGuide && (
+              <div className="grid gap-3 md:grid-cols-3 pt-2 border-t border-slate-800/80">
+                {PLATFORM_ORDER.map(pid => {
+                  const spec = PLATFORM_SPECS[pid];
+                  return (
+                    <div
+                      key={pid}
+                      className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className={`rounded-md border px-2 py-0.5 font-bold ${spec.badgeClass}`}>
+                          {spec.name}
+                        </span>
+                        <span className="text-[10px] text-slate-400">{spec.imageRatio}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 leading-relaxed">{spec.positioning}</p>
+                      <div className="text-[11px] text-slate-400">
+                        <strong className="text-slate-300">篇幅：</strong>
+                        {spec.idealLengthLabel}
+                      </div>
+                      <div className="space-y-1 text-[11px] text-slate-400">
+                        {spec.contentFormula.map((rule, i) => (
+                          <div key={i}>• {rule}</div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
           {TODAY_CONTENT_PACK.posts.map(renderPostCard)}
         </div>
       )}
@@ -634,7 +1179,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
             <div>
               <h2 className="text-base font-bold text-white">未来 14 天选题池（40% 原理 / 30% 实操 / 20% 思考 / 10% 项目商业）</h2>
               <p className="text-xs text-slate-400 mt-1">
-                完整覆盖 Embedding、Attention、Transformer、RAG、向量数据库、Agent、Memory、MCP、Tool Calling、模型训练、LoRA、量化、GPU/CUDA、本地模型与自动化。
+                完整覆盖 Embedding、Attention、Transformer、RAG、向量数据库、Agent、Memory、MCP、Tool Calling、模型训练、LoRA、量化、GPU/CUDA、本地模型与自动化；每条选题均可做 X + 小红书 + 公众号一源三发。
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -799,7 +1344,7 @@ export function PublishPackTab({ creatorHandle }: PublishPackTabProps) {
                 type="text"
                 value={form.notes}
                 onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-                placeholder="当日复盘备注（例如：哪篇评论最多、下次怎么调开头）"
+                placeholder="当日复盘备注（例如：X/小红书/公众号哪篇互动最高、下次怎么调开头）"
                 className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500"
               />
               <button

@@ -47,15 +47,24 @@ export function getPersistenceStatus(): {
   };
 }
 
-function runAdditiveMigrations(db: DatabaseSync) {
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string) {
   try {
-    const cols = db.prepare(`PRAGMA table_info(generation_items)`).all() as Array<{ name: string }>;
-    if (!cols.some((c) => c.name === 'image_source')) {
-      db.exec(`ALTER TABLE generation_items ADD COLUMN image_source TEXT NOT NULL DEFAULT 'unconfigured';`);
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
     }
   } catch {
     // ignore if table already up to date
   }
+}
+
+function runAdditiveMigrations(db: DatabaseSync) {
+  ensureColumn(db, 'generation_items', 'image_source', `TEXT NOT NULL DEFAULT 'unconfigured'`);
+  ensureColumn(db, 'studio_drafts', 'target_platform', `TEXT NOT NULL DEFAULT 'x'`);
+  ensureColumn(db, 'studio_drafts', 'draft_title', `TEXT NOT NULL DEFAULT ''`);
+  ensureColumn(db, 'studio_drafts', 'tags_json', `TEXT NOT NULL DEFAULT '[]'`);
+  ensureColumn(db, 'studio_drafts', 'sync_group_id', `TEXT`);
+  ensureColumn(db, 'daily_growth_logs', 'wechat_published_done', `INTEGER NOT NULL DEFAULT 0`);
 }
 
 export function getDb(): DatabaseSync {

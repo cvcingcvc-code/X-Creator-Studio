@@ -19,9 +19,10 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     name: 'X-Creator-Studio',
-    version: '2.0.0',
+    version: '2.1.0',
     description:
-      '面向 X (Twitter) 创作者的智能运营工作台，支持人类通过网页 UI 可视化操作，也支持 AI Agent 通过 REST API 或 CLI 直接读写协作。',
+      '面向 X (Twitter) + 小红书 + 微信公众号三平台同步运营的智能创作者工作台，支持人类通过网页 UI 可视化操作，也支持 AI Agent 通过 REST API 或 CLI 直接读写协作。',
+    platforms: ['x', 'xiaohongshu', 'wechat'],
     auth: {
       passcodeEnabled,
       headers: ['x-studio-passcode', 'Authorization: Bearer <STUDIO_ACCESS_PASSCODE>']
@@ -62,12 +63,13 @@ export async function GET(req: NextRequest) {
         id: 'studio.prompt.build',
         method: 'POST',
         path: '/api/studio/prompt',
-        summary: '免 API Key 生成融合历史风格、防重约束与目标公式的专属 Prompt',
+        summary: '免 API Key 生成融合历史风格、防重约束与三平台/单平台目标公式的专属 Prompt',
         body: {
           creatorHandle: '@creator',
           hotspotText: 'string (required)',
           hotspotTitle: 'string (optional)',
-          goalType: 'exposure | engagement | reply_value | app_validation | xhs_repurpose | custom',
+          targetPlatform: 'x | xiaohongshu | wechat (optional)',
+          goalType: 'tri_platform_sync | exposure | engagement | reply_value | app_validation | xhs_repurpose | wechat_deep | custom',
           goalDetail: 'string (optional)'
         }
       },
@@ -75,19 +77,20 @@ export async function GET(req: NextRequest) {
         id: 'studio.drafts.generate',
         method: 'POST',
         path: '/api/studio/generate',
-        summary: '基于热点与目标直接生成多条风格草稿并写入待发文案池',
+        summary: '基于热点与目标直接生成多条风格草稿或三平台一源多发同步稿并写入待发文案池',
         body: {
           creatorHandle: '@creator',
           hotspotText: 'string (required unless hotspotId provided)',
-          goalType: 'exposure | engagement | reply_value | app_validation | xhs_repurpose | custom',
-          count: 'number (1-5)'
+          targetPlatform: 'x | xiaohongshu | wechat (optional)',
+          goalType: 'tri_platform_sync | exposure | engagement | reply_value | app_validation | xhs_repurpose | wechat_deep | custom',
+          count: 'number (1-5; tri_platform_sync 固定产出 X/小红书/公众号 3 篇)'
         }
       },
       {
         id: 'studio.drafts.list',
         method: 'GET',
-        path: '/api/studio/drafts?handle=@creator',
-        summary: '查看待发文案池与已发布防重记录'
+        path: '/api/studio/drafts?handle=@creator&platform=x|xiaohongshu|wechat',
+        summary: '查看待发文案池与已发布防重记录（支持按平台筛选）'
       },
       {
         id: 'studio.growth.status',

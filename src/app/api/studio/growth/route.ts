@@ -34,7 +34,11 @@ export async function POST(req: NextRequest) {
     if (action === 'checkin') {
       const metric = body.metric as GrowthMetricKey;
       const delta = Number(body.delta ?? 1);
-      if (!['mainPosts', 'valueReplies', 'xhsRepurposed', 'unfollowed'].includes(metric)) {
+      if (
+        !['mainPosts', 'valueReplies', 'xhsRepurposed', 'wechatPublished', 'unfollowed'].includes(
+          metric
+        )
+      ) {
         return NextResponse.json({ error: '无效的打卡指标' }, { status: 400 });
       }
       const daily = GrowthPlaybookService.adjustDailyMetric(creatorHandle, metric, delta);

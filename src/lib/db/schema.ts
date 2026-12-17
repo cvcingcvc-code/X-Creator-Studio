@@ -140,6 +140,10 @@ CREATE TABLE IF NOT EXISTS studio_drafts (
   creator_handle TEXT NOT NULL,
   hotspot_id TEXT,
   hotspot_title TEXT NOT NULL DEFAULT '',
+  target_platform TEXT NOT NULL DEFAULT 'x',
+  draft_title TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  sync_group_id TEXT,
   goal_type TEXT NOT NULL DEFAULT 'engagement',
   goal_detail TEXT NOT NULL DEFAULT '',
   angle TEXT NOT NULL DEFAULT '',
@@ -167,6 +171,7 @@ CREATE TABLE IF NOT EXISTS daily_growth_logs (
   main_posts_done INTEGER NOT NULL DEFAULT 0,
   value_replies_done INTEGER NOT NULL DEFAULT 0,
   xhs_repurposed_done INTEGER NOT NULL DEFAULT 0,
+  wechat_published_done INTEGER NOT NULL DEFAULT 0,
   unfollowed_count INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL,
   UNIQUE(creator_handle, log_date)
