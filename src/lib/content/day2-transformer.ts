@@ -19,7 +19,7 @@ export const FOURTEEN_DAY_PLAN: FourteenDayTopic[] = [
 
 export const DAY2_TRANSFORMER_PACK: DailyContentPack = {
   date: '2026-12-17',
-  dayLabel: 'Day 2（今日最新）',
+  dayLabel: 'Day 2（历史归档）',
   theme: '《Transformer 为什么能统治大模型时代？》',
   authorHandle: '@kiYuanly',
   posts: [

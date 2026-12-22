@@ -127,10 +127,11 @@ describe('三平台同步内容制作（X + 小红书 + 微信公众号）', () 
     expect(xGood.hints.length).toBe(0);
   });
 
-  it('4. 全部历史与当日发布包（Day 2 + Day 1）均包含完整三平台文案与合规体检通过，且 Day 2 具备三平台专属配图', () => {
-    expect(DAILY_CONTENT_PACKS.length).toBeGreaterThanOrEqual(2);
-    expect(DAILY_CONTENT_PACKS[0].date).toBe('2026-12-17');
-    expect(DAILY_CONTENT_PACKS[1].date).toBe('2026-12-11');
+  it('4. 全部历史与当日发布包（Day 3 + Day 2 + Day 1）均包含完整三平台文案与合规体检通过，且 Day 3 / Day 2 具备三平台专属配图', () => {
+    expect(DAILY_CONTENT_PACKS.length).toBeGreaterThanOrEqual(3);
+    expect(DAILY_CONTENT_PACKS[0].date).toBe('2026-12-22');
+    expect(DAILY_CONTENT_PACKS[1].date).toBe('2026-12-17');
+    expect(DAILY_CONTENT_PACKS[2].date).toBe('2026-12-11');
 
     for (const pack of DAILY_CONTENT_PACKS) {
       expect(pack.posts.length).toBe(7);
@@ -163,15 +164,20 @@ describe('三平台同步内容制作（X + 小红书 + 微信公众号）', () 
       }
     }
 
-    // 验证 Day 2 前 4 篇具备三平台专属配图文件（X 4:3 + 小红书 3:4 + 公众号 2.35:1）
-    const day2Main = DAILY_CONTENT_PACKS[0].posts.slice(0, 4);
-    for (const post of day2Main) {
-      expect(post.imageUrl).toMatch(/^\/content\/2026-12-17\//);
-      expect(post.xiaohongshu.coverImageUrl).toMatch(/^\/content\/2026-12-17\/xhs-/);
-      expect(post.wechat.coverImageUrl).toMatch(/^\/content\/2026-12-17\/wechat-/);
-      expect(fs.existsSync(path.join(process.cwd(), 'public', post.imageUrl!))).toBe(true);
-      expect(fs.existsSync(path.join(process.cwd(), 'public', post.xiaohongshu.coverImageUrl!))).toBe(true);
-      expect(fs.existsSync(path.join(process.cwd(), 'public', post.wechat.coverImageUrl!))).toBe(true);
+    // 验证 Day 3 与 Day 2 前 4 篇均具备三平台专属配图文件（X 4:3 + 小红书 3:4 + 公众号 2.35:1）
+    for (const [idx, dateStr] of [
+      [0, '2026-12-22'],
+      [1, '2026-12-17']
+    ] as const) {
+      const mainPosts = DAILY_CONTENT_PACKS[idx].posts.slice(0, 4);
+      for (const post of mainPosts) {
+        expect(post.imageUrl).toMatch(new RegExp(`^/content/${dateStr}/`));
+        expect(post.xiaohongshu.coverImageUrl).toMatch(new RegExp(`^/content/${dateStr}/xhs-`));
+        expect(post.wechat.coverImageUrl).toMatch(new RegExp(`^/content/${dateStr}/wechat-`));
+        expect(fs.existsSync(path.join(process.cwd(), 'public', post.imageUrl!))).toBe(true);
+        expect(fs.existsSync(path.join(process.cwd(), 'public', post.xiaohongshu.coverImageUrl!))).toBe(true);
+        expect(fs.existsSync(path.join(process.cwd(), 'public', post.wechat.coverImageUrl!))).toBe(true);
+      }
     }
   });
 

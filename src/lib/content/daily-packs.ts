@@ -1,4 +1,5 @@
 import { DAY2_TRANSFORMER_PACK } from './day2-transformer';
+import { DAY3_RAG_PACK } from './day3-rag';
 
 export interface HookAnalysis {
   hookType: string;
@@ -841,14 +842,15 @@ AI 并不是把废话删掉，而是给上下文里每个词分配权重再融�
   ]
 };
 
-export { DAY2_TRANSFORMER_PACK };
+export { DAY2_TRANSFORMER_PACK, DAY3_RAG_PACK };
 
 /** 按时间倒序排列的全部每日发布包（默认第一项为今日最新包） */
 export const DAILY_CONTENT_PACKS: DailyContentPack[] = [
+  DAY3_RAG_PACK,
   DAY2_TRANSFORMER_PACK,
   DAY1_AI_UNDERSTANDING_PACK
 ];
 
-/** 保持向后兼容：默认指向最新一日发布包（Day 2） */
+/** 保持向后兼容：默认指向最新一日发布包（Day 3） */
 export const TODAY_CONTENT_PACK: DailyContentPack = DAILY_CONTENT_PACKS[0];
 
